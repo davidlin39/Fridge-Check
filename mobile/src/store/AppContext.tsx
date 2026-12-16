@@ -13,6 +13,7 @@
 import * as Crypto from 'expo-crypto';
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -42,13 +43,33 @@ import {
 } from '@/domain/inventory';
 import type {
   DetectedItem,
+  DietaryPrefs,
   InventoryItem,
   Meal,
+  MealConsumption,
+  MealPlan,
   Purchase,
   ScanRecord,
   Unit,
 } from '@/domain/types';
-import { DEFAULT_PERSONALIZATION, normalizeIngredient } from '@/domain/personalization';
+import {
+  applyDeductions,
+  consumptionFor,
+  createPlan,
+  generatePlanList,
+  planDeductions,
+  planForWeek,
+  regenerateList,
+  removeEntry,
+  setEntryServings,
+  upsertEntry,
+  type Deduction,
+} from '@/domain/planner';
+import {
+  DEFAULT_PERSONALIZATION,
+  normalizeIngredient,
+  restockRecommendations,
+} from '@/domain/personalization';
 import { detectionsToDrafts } from '@/domain/scan';
 import {
   adjustListQuantity,
@@ -75,6 +96,8 @@ import {
   loadRemoteState,
   newBatchId,
   pushCollection,
+  pushDietary,
+  recordCookedMeal,
   recordPurchaseBatch,
   remoteIdsFromState,
   type RemoteIds,
@@ -117,7 +140,16 @@ type Action =
         dismissedUntil?: string | null;
       };
     }
-  | { type: 'prefs/remove'; normalizedName: string };
+  | { type: 'prefs/remove'; normalizedName: string }
+  | { type: 'plans/set'; plan: MealPlan }
+  /** Replaces generated (non-manual, unchecked) list rows with fresh drafts. */
+  | { type: 'list/regenerate'; drafts: ListDraft[] }
+  | {
+      type: 'meal/cook';
+      consumption: MealConsumption;
+      deductions: Deduction[];
+    }
+  | { type: 'dietary/set'; prefs: DietaryPrefs };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -243,6 +275,42 @@ function reducer(state: AppState, action: Action): AppState {
           (p) => p.normalizedName !== action.normalizedName,
         ),
       };
+    case 'plans/set': {
+      const exists = state.mealPlans.some((p) => p.id === action.plan.id);
+      return {
+        ...state,
+        mealPlans: exists
+          ? state.mealPlans.map((p) => (p.id === action.plan.id ? action.plan : p))
+          : [...state.mealPlans, action.plan],
+      };
+    }
+    case 'list/regenerate': {
+      const { keep } = regenerateList(state.shoppingList, action.drafts);
+      return {
+        ...state,
+        shoppingList: mergeAllIntoList(keep, action.drafts, genId).list,
+      };
+    }
+    case 'meal/cook': {
+      const { consumption, deductions } = action;
+      // Idempotent client-side too: a batchId already recorded is a no-op.
+      if (state.consumptions.some((c) => c.batchId === consumption.batchId)) {
+        return state;
+      }
+      return {
+        ...state,
+        inventory: applyDeductions(state.inventory, deductions),
+        consumptions: [...state.consumptions, consumption],
+        mealPlans: state.mealPlans.map((p) => ({
+          ...p,
+          entries: p.entries.map((e) =>
+            e.id === consumption.entryId ? { ...e, cookedAt: consumption.cookedAt } : e,
+          ),
+        })),
+      };
+    }
+    case 'dietary/set':
+      return { ...state, dietary: action.prefs };
     default:
       return state;
   }
@@ -256,6 +324,9 @@ const seedState = (): AppState => ({
   purchases: SEED_PURCHASES.map((i) => ({ ...i, id: genId() })),
   savedRecipes: [],
   preferences: [],
+  mealPlans: [],
+  consumptions: [],
+  dietary: { tags: [] },
 });
 
 export interface AppStore {
@@ -300,6 +371,26 @@ export interface AppStore {
   dismissRecommendation: (name: string) => void;
   /** Undo a dismissal early. */
   restoreRecommendation: (name: string) => void;
+  /** Adds a meal to the week plan (replaces an entry on the same slot). */
+  planMeal: (
+    meal: Meal,
+    weekStart: string,
+    day: number,
+    slot: MealPlan['entries'][number]['slot'],
+    servings: number,
+  ) => void;
+  removePlannedMeal: (weekStart: string, entryId: string) => void;
+  setPlannedServings: (weekStart: string, entryId: string, servings: number) => void;
+  /** Rebuilds the generated portion of the list from the week plan +
+   * personalized restocks. Manual rows are preserved; idempotent. */
+  generateShoppingList: (weekStart: string) => number;
+  /** Confirms a cooked plan entry: deducts inventory, records consumption,
+   * marks the entry cooked. Transactional + idempotent server-side.
+   * `overrides` replaces the computed deductions (user-adjusted amounts). */
+  markCooked: (weekStart: string, entryId: string, overrides?: Deduction[]) => void;
+  /** Ad-hoc "mark as cooked" for a recipe that isn't on the plan. */
+  cookMealNow: (meal: Meal, servings: number, overrides?: Deduction[]) => void;
+  setDietaryPrefs: (prefs: DietaryPrefs) => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -379,6 +470,64 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(userId, synced, remoteIds, 'scans', state.scans, setSyncError);
   useCollectionSync(userId, synced, remoteIds, 'recipes', state.savedRecipes, setSyncError);
   useCollectionSync(userId, synced, remoteIds, 'prefs', state.preferences, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'plans', state.mealPlans, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'consumptions', state.consumptions, setSyncError);
+
+  // Dietary preferences are a single row, not a collection.
+  useEffect(() => {
+    if (!userId || !synced.current) return;
+    const timer = setTimeout(() => {
+      pushDietary(userId, state.dietary).then((ok) => setSyncError(!ok));
+    }, SYNC_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [userId, state.dietary]);
+
+  /**
+   * Shared cook path for plan entries and ad-hoc meals: compute/accept
+   * deductions, dispatch the local mutation, then the transactional RPC.
+   * `target.id` set = plan entry; absent = ad-hoc cook (no entry marked).
+   */
+  const cookConfirmed = useCallback((
+    target: { id?: string; meal: Meal; servings: number },
+    overrides?: Deduction[],
+  ) => {
+    if (!userId) return;
+    const batchId = newBatchId();
+    const entry = {
+      id: target.id ?? '',
+      day: 0,
+      slot: 'dinner' as const,
+      meal: target.meal,
+      servings: target.servings,
+    };
+    const deductions =
+      overrides ?? planDeductions(entry, stateRef.current.inventory).deductions;
+    const consumption = consumptionFor(entry, batchId, genId);
+    if (!target.id) consumption.entryId = undefined;
+    dispatch({ type: 'meal/cook', consumption, deductions });
+    recordCookedMeal(
+      batchId,
+      target.id ?? null,
+      target.meal.name,
+      target.servings,
+      consumption.ingredients,
+      deductions.map((d) => ({ itemId: d.itemId, amount: d.amount })),
+    )
+      .then(() => {
+        remoteIds.current.consumptions.add(consumption.id);
+        setSyncError(false);
+      })
+      .catch(async () => {
+        // Replay pushes reconcile consumption + inventory afterwards.
+        await pushCollection(
+          userId,
+          'consumptions',
+          [...stateRef.current.consumptions],
+          remoteIds.current,
+        );
+        setSyncError(true);
+      });
+  }, [userId]);
 
   const store = useMemo<AppStore>(
     () => ({
@@ -495,6 +644,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
           });
         }
       },
+      planMeal: (meal, weekStart, day, slot, servings) => {
+        const plan =
+          planForWeek(stateRef.current.mealPlans, weekStart) ?? createPlan(weekStart, genId);
+        dispatch({
+          type: 'plans/set',
+          plan: upsertEntry(plan, { day, slot, meal, servings }, genId),
+        });
+      },
+      removePlannedMeal: (weekStart, entryId) => {
+        const plan = planForWeek(stateRef.current.mealPlans, weekStart);
+        if (plan) dispatch({ type: 'plans/set', plan: removeEntry(plan, entryId) });
+      },
+      setPlannedServings: (weekStart, entryId, servings) => {
+        const plan = planForWeek(stateRef.current.mealPlans, weekStart);
+        if (plan) dispatch({ type: 'plans/set', plan: setEntryServings(plan, entryId, servings) });
+      },
+      generateShoppingList: (weekStart) => {
+        const plan = planForWeek(stateRef.current.mealPlans, weekStart);
+        if (!plan) return 0;
+        const s = stateRef.current;
+        const manualNames = new Set(
+          s.shoppingList
+            .filter((it) => it.source === 'manual' && !it.checked)
+            .map((it) => normalizeIngredient(it.name)),
+        );
+        const restock = restockRecommendations({
+          inventory: s.inventory,
+          scans: s.scans,
+          purchases: s.purchases,
+          preferences: s.preferences,
+          // Items already on the list (any source) shouldn't re-suggest.
+          listNames: new Set(s.shoppingList.filter((i) => !i.checked).map((i) => i.name)),
+        });
+        const drafts = generatePlanList(plan, s.inventory, restock, manualNames);
+        dispatch({ type: 'list/regenerate', drafts });
+        return drafts.length;
+      },
+      markCooked: (weekStart, entryId, overrides) => {
+        const plan = planForWeek(stateRef.current.mealPlans, weekStart);
+        const entry = plan?.entries.find((e) => e.id === entryId);
+        if (!entry || entry.cookedAt) return; // already cooked → no double-deduct
+        cookConfirmed(
+          { id: entryId, meal: entry.meal, servings: entry.servings },
+          overrides,
+        );
+      },
+      cookMealNow: (meal, servings, overrides) =>
+        cookConfirmed({ meal, servings }, overrides),
+      setDietaryPrefs: (prefs) => dispatch({ type: 'dietary/set', prefs }),
       importLegacyData: async () => {
         if (!userId) return;
         const legacy = await readLegacyState();
@@ -529,7 +727,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       resetData: () => dispatch({ type: 'state/hydrate', state: seedState() }),
     }),
-    [state, userId, syncError, cloudLoading, migrationOffer],
+    [state, userId, syncError, cloudLoading, migrationOffer, cookConfirmed],
   );
 
   // With no signed-in user the store is inert (auth screens don't consume
@@ -548,7 +746,7 @@ function useCollectionSync(
   userId: string | null,
   synced: React.MutableRefObject<boolean>,
   remoteIds: React.MutableRefObject<RemoteIds>,
-  collection: 'inventory' | 'list' | 'scans' | 'recipes' | 'prefs',
+  collection: 'inventory' | 'list' | 'scans' | 'recipes' | 'prefs' | 'plans' | 'consumptions',
   items: { id: string }[],
   setSyncError: (v: boolean) => void,
 ) {

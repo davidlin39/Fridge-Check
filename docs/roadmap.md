@@ -79,8 +79,21 @@
 - [x] Home "Your usual essentials" + "My Essentials" screen (learned
       habits, overrides, dismissed/disabled management, common-staples
       picker for new users)
-- [ ] Phase 6 household sharing / notifications
-- [ ] Phase 7 predictive depletion
+## Phase 6 — AI meal planning + intelligent shopping lists (current)
+
+- [x] `POST /api/meals/generate` — structured recipe generation with
+      servings/dietary/exclusion/time constraints (auth + rate limited)
+- [x] `domain/matching.ts` — unit conversion families (mass/volume/count;
+      packaging opaque, no cross-family guessing) + ingredient availability
+- [x] `domain/planner.ts` — requirement aggregation, consolidate-then-
+      subtract list math, cook deductions, cookable ranking + filters
+- [x] `meal_plans`, `meal_consumption_history`, `dietary_preferences`
+      (migration `0003`, RLS) + transactional `cook_meal` RPC
+- [x] Meals tab → Discover / My Recipes / Planner; recipe detail with
+      availability states, add-to-plan, mark-as-cooked confirmation
+- [x] Weekly planner screen (Mon–Sun × 4 slots, week nav, servings,
+      cooked marking, dietary prefs, list generation)
+- [ ] Phase 7 predictive depletion / household sharing
 - [ ] Production hardening (EAS build, SMTP, deploy)
 
 ## Milestone 4 — Polish & release

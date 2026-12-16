@@ -21,8 +21,13 @@ RLS policies on all of them, a sign-up profile trigger, the transactional
 
 `supabase/migrations/0002_personalization.sql` adds `ingredient_preferences`
 (always-stock / never-suggest / dismiss-until, unique per user + normalized
-name, RLS, `updated_at` trigger). Apply both — `0002` is idempotent and can
-be re-run safely.
+name, RLS, `updated_at` trigger).
+
+`supabase/migrations/0003_meal_planning.sql` adds `meal_plans`,
+`meal_consumption_history`, `dietary_preferences`, the
+`shopping_list_items.contributions` column, and the transactional
+`cook_meal` RPC. Apply all three — each is idempotent and can be re-run
+safely.
 
 **Option A — SQL editor** (no CLI needed): Dashboard → **SQL Editor** →
 paste the file → **Run**.
@@ -110,11 +115,13 @@ card on Home offers to import any pre-auth local data.
 
 ## 7. Testing
 
-- **Backend** (`backend/tests/`): 24 tests — endpoint validation plus
-  auth (`401` missing/invalid token, mocked token verify) and rate limit
-  (`429`). No Supabase project or OpenAI key required; `pytest -q`.
+- **Backend** (`backend/tests/`): 25 tests — endpoint validation plus
+  auth (`401` missing/invalid token, mocked token verify), rate limit
+  (`429`), and meal generation (mocked model). No Supabase project or
+  OpenAI key required; `pytest -q`.
 - **Frontend** (`mobile/`): `npm test` covers domain logic, recognition
-  mapping, and cloud row-mapping / migration remapping (pure, offline).
+  mapping, personalization, planner/list math, and cloud row-mapping /
+  migration remapping (pure, offline).
 - **Manual verification** with two accounts:
   1. Sign up `a@…` and `b@…`; add items under `a` only.
   2. Sign `a` out, `b` in → `b` sees an empty inventory (RLS isolation).

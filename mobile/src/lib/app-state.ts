@@ -4,9 +4,12 @@
  */
 
 import type {
+  DietaryPrefs,
   IngredientPreference,
   InventoryItem,
   Meal,
+  MealConsumption,
+  MealPlan,
   Purchase,
   ScanRecord,
   ShoppingListItem,
@@ -19,6 +22,9 @@ export interface AppState {
   purchases: Purchase[];
   savedRecipes: Meal[];
   preferences: IngredientPreference[];
+  mealPlans: MealPlan[];
+  consumptions: MealConsumption[];
+  dietary: DietaryPrefs;
 }
 
 export const emptyState = (): AppState => ({
@@ -28,6 +34,9 @@ export const emptyState = (): AppState => ({
   purchases: [],
   savedRecipes: [],
   preferences: [],
+  mealPlans: [],
+  consumptions: [],
+  dietary: { tags: [] },
 });
 
 /** True when a snapshot has no user data worth migrating or caching. */
@@ -39,6 +48,8 @@ export function isEmptyState(state: Partial<AppState> | null | undefined): boole
     (state.purchases?.length ?? 0) === 0 &&
     (state.scans?.length ?? 0) === 0 &&
     (state.savedRecipes?.length ?? 0) === 0 &&
-    (state.preferences?.length ?? 0) === 0
+    (state.preferences?.length ?? 0) === 0 &&
+    (state.mealPlans?.length ?? 0) === 0 &&
+    (state.consumptions?.length ?? 0) === 0
   );
 }

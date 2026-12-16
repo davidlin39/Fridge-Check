@@ -66,6 +66,8 @@ export interface ShoppingListItem {
   source: ShoppingSource;
   /** Human-readable reason the item is on the list, e.g. "Running low". */
   reason?: string;
+  /** Meal names that contributed to this quantity (planner-generated rows). */
+  contributions?: string[];
   addedAt: string;
 }
 
@@ -97,13 +99,26 @@ export interface MealIngredient {
   category: Category;
   quantity: number;
   unit: Unit;
+  /** Optional/finishing ingredient — never auto-added to the list. */
+  optional?: boolean;
+  /** True when the quantity was inferred/unreliable — ask before buying. */
+  uncertain?: boolean;
 }
+
+/** Where a recipe came from — AI vs. catalog vs. screenshot import. */
+export type MealSource = 'catalog' | 'generated' | 'imported' | 'saved';
 
 export interface Meal {
   id: string;
   name: string;
   servings: number;
   prepMinutes: number;
+  /** Cook time in minutes (0 = no active cooking). */
+  cookMinutes?: number;
+  description?: string;
+  source?: MealSource;
+  /** Cache key for generated recipes (normalized request signature). */
+  cacheKey?: string;
   ingredients: MealIngredient[];
   /** Extracted cooking steps, when a recipe scan provided them. */
   instructions?: string[];
@@ -138,4 +153,48 @@ export interface Purchase {
   /** Groups purchases made in one checkout — the idempotency key for sync. */
   batchId?: string;
   purchasedAt: string;
+}
+
+// ── Phase 6: meal planning ──────────────────────────────────────────────
+
+export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+
+export interface MealPlanEntry {
+  id: string;
+  /** 0 = Monday … 6 = Sunday, relative to the plan's weekStart. */
+  day: number;
+  slot: MealSlot;
+  /** Snapshot of the recipe at plan time (scaled when cooked). */
+  meal: Meal;
+  servings: number;
+  /** Set once cooked — guards against duplicate deductions. */
+  cookedAt?: string;
+}
+
+export interface MealPlan {
+  id: string;
+  /** ISO date of the plan's Monday. */
+  weekStart: string;
+  entries: MealPlanEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One cooked meal — append-only, batch-id idempotent like purchases. */
+export interface MealConsumption {
+  id: string;
+  /** The plan entry this consumption fulfills, when applicable. */
+  entryId?: string;
+  batchId: string;
+  mealName: string;
+  servings: number;
+  /** Actual quantities deducted (user-adjustable before confirming). */
+  ingredients: MealIngredient[];
+  cookedAt: string;
+}
+
+export interface DietaryPrefs {
+  tags: string[];
+  /** Preferred max total minutes; meals over it rank lower. */
+  maxMinutes?: number;
 }

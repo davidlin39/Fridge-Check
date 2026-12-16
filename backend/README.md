@@ -16,6 +16,24 @@ until auth and rate limiting land.
 | `GET`  | `/health` | Liveness check |
 | `POST` | `/api/scan/fridge` | 1–6 fridge/pantry photos → detected grocery items |
 | `POST` | `/api/scan/recipe` | recipe screenshot(s) → structured recipe |
+| `POST` | `/api/meals/generate` | dish/NL request → generated recipe (JSON body, no images) |
+
+### `POST /api/meals/generate`
+
+```json
+{
+  "request": "lemon herb chicken",
+  "servings": 4,
+  "dietary": ["gluten-free"],
+  "exclude": ["peanuts"],
+  "max_minutes": 30
+}
+```
+
+Returns `name, description, servings, prep_minutes, cook_minutes,
+ingredients[{name, quantity, unit, category, optional}], instructions`.
+Same auth + rate limiting as the scan endpoints; generation sends text
+only to the model — no images or personal data.
 
 ### `POST /api/scan/fridge`
 

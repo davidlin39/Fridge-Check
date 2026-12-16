@@ -12,11 +12,17 @@ import * as Crypto from 'expo-crypto';
 
 import type { AppState } from '@/lib/app-state';
 import {
+  consumptionFromRow,
+  consumptionToRow,
+  dietaryFromRow,
+  dietaryToRow,
   emptyRemoteIds,
   invFromRow,
   invToRow,
   listFromRow,
   listToRow,
+  planFromRow,
+  planToRow,
   prefFromRow,
   prefToRow,
   purchaseFromRow,
@@ -29,6 +35,7 @@ import {
   scanToRow,
   type RemoteIds,
 } from '@/lib/row-map';
+import type { DietaryPrefs } from '@/domain/types';
 import { supabase } from '@/lib/supabase';
 
 export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
@@ -37,16 +44,21 @@ export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
 
 /** Fetches the full account state. Throws on network failure. */
 export async function loadRemoteState(): Promise<AppState> {
-  const [inv, list, scans, purchases, recipes, prefs] = await Promise.all([
-    supabase.from('inventory_items').select('*').order('added_at'),
-    supabase.from('shopping_list_items').select('*').order('added_at'),
-    supabase.from('scan_history').select('*').order('created_at', { ascending: false }),
-    supabase.from('purchase_history').select('*').order('purchased_at'),
-    supabase.from('saved_recipes').select('*').order('created_at'),
-    supabase.from('ingredient_preferences').select('*').order('created_at'),
-  ]);
+  const [inv, list, scans, purchases, recipes, prefs, plans, cooks, dietary] =
+    await Promise.all([
+      supabase.from('inventory_items').select('*').order('added_at'),
+      supabase.from('shopping_list_items').select('*').order('added_at'),
+      supabase.from('scan_history').select('*').order('created_at', { ascending: false }),
+      supabase.from('purchase_history').select('*').order('purchased_at'),
+      supabase.from('saved_recipes').select('*').order('created_at'),
+      supabase.from('ingredient_preferences').select('*').order('created_at'),
+      supabase.from('meal_plans').select('*').order('week_start'),
+      supabase.from('meal_consumption_history').select('*').order('cooked_at'),
+      supabase.from('dietary_preferences').select('*').maybeSingle(),
+    ]);
   const err =
-    inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ?? prefs.error;
+    inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ??
+    prefs.error ?? plans.error ?? cooks.error ?? dietary.error;
   if (err) throw new Error(err.message);
   return {
     inventory: (inv.data ?? []).map(invFromRow),
@@ -55,12 +67,23 @@ export async function loadRemoteState(): Promise<AppState> {
     purchases: (purchases.data ?? []).map(purchaseFromRow),
     savedRecipes: (recipes.data ?? []).map(recipeFromRow),
     preferences: (prefs.data ?? []).map(prefFromRow),
+    mealPlans: (plans.data ?? []).map(planFromRow),
+    consumptions: (cooks.data ?? []).map(consumptionFromRow),
+    dietary: dietary.data ? dietaryFromRow(dietary.data) : { tags: [] },
   };
 }
 
 // ---------- replay-diff sync ----------
 
-export type TableName = 'inventory' | 'list' | 'scans' | 'purchases' | 'recipes' | 'prefs';
+export type TableName =
+  | 'inventory'
+  | 'list'
+  | 'scans'
+  | 'purchases'
+  | 'recipes'
+  | 'prefs'
+  | 'plans'
+  | 'consumptions';
 
 interface TableSpec {
   table: string;
@@ -76,6 +99,12 @@ const TABLES: Record<TableName, TableSpec> = {
   purchases: { table: 'purchase_history', toRow: purchaseToRow as TableSpec['toRow'], appendOnly: true },
   recipes: { table: 'saved_recipes', toRow: recipeToRow as TableSpec['toRow'] },
   prefs: { table: 'ingredient_preferences', toRow: prefToRow as TableSpec['toRow'] },
+  plans: { table: 'meal_plans', toRow: planToRow as TableSpec['toRow'] },
+  consumptions: {
+    table: 'meal_consumption_history',
+    toRow: consumptionToRow as TableSpec['toRow'],
+    appendOnly: true,
+  },
 };
 
 /**
@@ -142,6 +171,49 @@ export async function recordPurchaseBatch(
     p_list_item_ids: listItemIds,
   });
   if (error) throw new Error(error.message);
+}
+
+// ---------- cooked meals (transactional) ----------
+
+export interface CookDeductionInput {
+  itemId: string;
+  amount: number;
+}
+
+/**
+ * Records a cooked meal in one transaction: consumption row, inventory
+ * deductions (clamped ≥ 0), and the plan entry marked cooked. Safe to
+ * retry — a repeated `batchId` is a server-side no-op.
+ */
+export async function recordCookedMeal(
+  batchId: string,
+  entryId: string | null,
+  mealName: string,
+  servings: number,
+  ingredients: unknown[],
+  deductions: CookDeductionInput[],
+): Promise<void> {
+  const { error } = await supabase.rpc('cook_meal', {
+    p_batch_id: batchId,
+    p_entry_id: entryId,
+    p_meal_name: mealName,
+    p_servings: servings,
+    p_ingredients: ingredients,
+    p_deductions: deductions,
+  });
+  if (error) throw new Error(error.message);
+}
+
+/** Upserts the single dietary-preferences row for the user. */
+export async function pushDietary(userId: string, prefs: DietaryPrefs): Promise<boolean> {
+  const { error } = await supabase
+    .from('dietary_preferences')
+    .upsert(dietaryToRow(userId, prefs), { onConflict: 'user_id' });
+  if (error) {
+    console.warn('sync dietary failed:', error.message);
+    return false;
+  }
+  return true;
 }
 
 // ---------- one-time legacy import ----------

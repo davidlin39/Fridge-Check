@@ -66,3 +66,41 @@ class RecipeScanResponse(BaseModel):
     servings_inferred: bool = False
     ingredients: list[RecipeIngredient]
     instructions: list[str] = []
+
+
+# ---------- AI recipe generation ----------
+
+DIETARY_TAGS = [
+    "vegetarian", "vegan", "gluten-free", "dairy-free", "nut-free",
+    "high-protein", "low-carb", "pescatarian", "halal", "kosher",
+]
+
+
+class MealGenerateRequest(BaseModel):
+    """A dish name or free-text request ("something quick with chicken")."""
+
+    request: str = Field(min_length=1, max_length=200)
+    servings: int = Field(default=4, ge=1, le=20)
+    dietary: list[str] = Field(default_factory=list, max_length=10)
+    exclude: list[str] = Field(default_factory=list, max_length=20)
+    max_minutes: int | None = Field(default=None, ge=5, le=480)
+
+
+class GeneratedIngredient(BaseModel):
+    name: str
+    quantity: float | None = None
+    unit: str | None = None
+    category: GroceryCategory = GroceryCategory.other
+    # Optional/finishing ingredients (garnish, "to taste") — never required
+    # for the dish to work and never pushed to the list unchecked.
+    optional: bool = False
+
+
+class GeneratedRecipe(BaseModel):
+    name: str
+    description: str = ""
+    servings: int = Field(ge=1)
+    prep_minutes: int = Field(default=20, ge=0)
+    cook_minutes: int = Field(default=0, ge=0)
+    ingredients: list[GeneratedIngredient]
+    instructions: list[str] = []

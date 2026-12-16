@@ -46,6 +46,10 @@ function RootNavigator() {
           name="essentials"
           options={{ presentation: 'modal', headerShown: false }}
         />
+        <Stack.Screen
+          name="planner"
+          options={{ headerShown: false }}
+        />
       </Stack>
     </ThemeProvider>
   );

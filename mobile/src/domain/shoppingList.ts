@@ -11,7 +11,7 @@ export type ListDraft = Pick<
   ShoppingListItem,
   'name' | 'category' | 'quantity' | 'unit' | 'source'
 > &
-  Partial<Pick<ShoppingListItem, 'reason'>>;
+  Partial<Pick<ShoppingListItem, 'reason' | 'contributions'>>;
 
 export function createListItem(draft: ListDraft, genId: () => string): ShoppingListItem {
   return {

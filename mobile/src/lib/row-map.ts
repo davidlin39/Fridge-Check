@@ -7,9 +7,13 @@ import { defaultLocationFor } from '@/domain/categories';
 import type { AppState } from '@/lib/app-state';
 import type {
   Category,
+  DietaryPrefs,
   IngredientPreference,
   InventoryItem,
   Meal,
+  MealConsumption,
+  MealPlan,
+  MealPlanEntry,
   Purchase,
   ScanRecord,
   ShoppingListItem,
@@ -54,6 +58,7 @@ export const listToRow = (userId: string, it: ShoppingListItem) => ({
   checked: it.checked,
   source: it.source,
   reason: it.reason ?? null,
+  contributions: it.contributions ?? null,
   added_at: it.addedAt,
 });
 
@@ -66,6 +71,7 @@ export const listFromRow = (r: Record<string, unknown>): ShoppingListItem => ({
   checked: r.checked as boolean,
   source: r.source as ShoppingListItem['source'],
   reason: (r.reason as string | null) ?? undefined,
+  contributions: (r.contributions as string[] | null) ?? undefined,
   addedAt: r.added_at as string,
 });
 
@@ -151,6 +157,53 @@ export const prefFromRow = (r: Record<string, unknown>): IngredientPreference =>
   updatedAt: r.updated_at as string,
 });
 
+export const planToRow = (userId: string, p: MealPlan) => ({
+  id: p.id,
+  user_id: userId,
+  week_start: p.weekStart,
+  entries: p.entries,
+});
+
+export const planFromRow = (r: Record<string, unknown>): MealPlan => ({
+  id: r.id as string,
+  weekStart: r.week_start as string,
+  entries: (r.entries ?? []) as MealPlanEntry[],
+  createdAt: r.created_at as string,
+  updatedAt: r.updated_at as string,
+});
+
+export const consumptionToRow = (userId: string, c: MealConsumption) => ({
+  id: c.id,
+  user_id: userId,
+  entry_id: c.entryId ?? null,
+  batch_id: c.batchId,
+  meal_name: c.mealName,
+  servings: c.servings,
+  ingredients: c.ingredients,
+  cooked_at: c.cookedAt,
+});
+
+export const consumptionFromRow = (r: Record<string, unknown>): MealConsumption => ({
+  id: r.id as string,
+  entryId: (r.entry_id as string | null) ?? undefined,
+  batchId: r.batch_id as string,
+  mealName: r.meal_name as string,
+  servings: r.servings as number,
+  ingredients: (r.ingredients ?? []) as MealConsumption['ingredients'],
+  cookedAt: r.cooked_at as string,
+});
+
+export const dietaryToRow = (userId: string, d: DietaryPrefs) => ({
+  user_id: userId,
+  tags: d.tags,
+  max_minutes: d.maxMinutes ?? null,
+});
+
+export const dietaryFromRow = (r: Record<string, unknown>): DietaryPrefs => ({
+  tags: (r.tags as string[] | null) ?? [],
+  maxMinutes: (r.max_minutes as number | null) ?? undefined,
+});
+
 /** The set of row ids believed to exist remotely, per collection. */
 export interface RemoteIds {
   inventory: Set<string>;
@@ -159,6 +212,8 @@ export interface RemoteIds {
   purchases: Set<string>;
   recipes: Set<string>;
   prefs: Set<string>;
+  plans: Set<string>;
+  consumptions: Set<string>;
 }
 
 export const emptyRemoteIds = (): RemoteIds => ({
@@ -168,6 +223,8 @@ export const emptyRemoteIds = (): RemoteIds => ({
   purchases: new Set(),
   recipes: new Set(),
   prefs: new Set(),
+  plans: new Set(),
+  consumptions: new Set(),
 });
 
 export function remoteIdsFromState(state: AppState): RemoteIds {
@@ -178,6 +235,8 @@ export function remoteIdsFromState(state: AppState): RemoteIds {
     purchases: new Set(state.purchases.map((i) => i.id)),
     recipes: new Set(state.savedRecipes.map((i) => i.id)),
     prefs: new Set(state.preferences.map((i) => i.id)),
+    plans: new Set(state.mealPlans.map((i) => i.id)),
+    consumptions: new Set(state.consumptions.map((i) => i.id)),
   };
 }
 
@@ -212,5 +271,8 @@ export function remapLegacy(
     })),
     savedRecipes: [],
     preferences: [],
+    mealPlans: [],
+    consumptions: [],
+    dietary: { tags: [] },
   };
 }

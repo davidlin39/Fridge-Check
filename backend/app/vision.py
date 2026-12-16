@@ -21,7 +21,9 @@ from app.images import PreparedImage
 from app.schemas import (
     Detection,
     FridgeScanResponse,
+    GeneratedRecipe,
     GroceryCategory,
+    MealGenerateRequest,
     RecipeScanResponse,
     StorageLocation,
 )
@@ -117,6 +119,73 @@ RECIPE_SCHEMA = {
 
 def _data_url(image: PreparedImage) -> str:
     return f"data:{image.media_type};base64,{base64.b64encode(image.data).decode()}"
+
+
+GENERATE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "servings": {"type": "integer"},
+        "prep_minutes": {"type": "integer"},
+        "cook_minutes": {"type": "integer"},
+        "ingredients": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "quantity": {"type": ["number", "null"]},
+                    "unit": {"type": ["string", "null"]},
+                    "category": {"type": "string", "enum": CATEGORIES},
+                    "optional": {"type": "boolean"},
+                },
+                "required": ["name", "quantity", "unit", "category", "optional"],
+                "additionalProperties": False,
+            },
+        },
+        "instructions": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "name", "description", "servings", "prep_minutes",
+        "cook_minutes", "ingredients", "instructions",
+    ],
+    "additionalProperties": False,
+}
+
+
+def _generate_prompt(req: MealGenerateRequest) -> str:
+    rules = [
+        f"Create a recipe for: {req.request!r}.",
+        f"It must serve exactly {req.servings} people.",
+    ]
+    if req.dietary:
+        rules.append(f"Dietary requirements (all must hold): {', '.join(req.dietary)}.")
+    if req.exclude:
+        rules.append(f"Never use these ingredients or their close variants: {', '.join(req.exclude)}.")
+    if req.max_minutes:
+        rules.append(f"prep_minutes + cook_minutes must not exceed {req.max_minutes}.")
+    rules += [
+        '- "category" must be one of: ' + ", ".join(CATEGORIES),
+        '- "quantity" is the amount needed for the full recipe (number); null only when an amount genuinely cannot be specified (e.g. "salt to taste" — then also set "optional": true).',
+        '- "unit": a kitchen unit (count, pack, bunch, can, bottle, dozen, g, kg, oz, lb, ml, l, cup, tbsp, tsp, clove, slice); null when quantity is null.',
+        '- "optional": true for garnish/finishing ingredients the dish works without.',
+        "- Scale all quantities to the requested servings.",
+        "- Instructions: concise numbered steps.",
+    ]
+    return "\n".join(rules)
+
+
+def generate_recipe(req: MealGenerateRequest) -> GeneratedRecipe:
+    """Text-only Responses call — no images, so no photo data leaves."""
+    payload = _call_model(_generate_prompt(req), [], "generated_recipe", GENERATE_SCHEMA)
+    try:
+        recipe = GeneratedRecipe.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Model output failed validation.") from exc
+    if not recipe.ingredients:
+        raise HTTPException(status_code=502, detail="Model returned a recipe with no ingredients.")
+    return recipe
 
 
 def _call_model(prompt: str, images: list[PreparedImage], schema_name: str, schema: dict) -> dict[str, Any]:
