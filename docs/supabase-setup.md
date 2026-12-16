@@ -55,23 +55,27 @@ Dashboard → **Authentication → Sign In / Providers**: enable **Email**
 - **Authentication → Emails**: defaults work for dev. For deliverability
   later, configure a custom SMTP.
 
-## 4. Configure redirect URLs (password reset)
+## 4. Configure redirect URLs (email confirmation + password reset)
 
 Dashboard → **Authentication → URL Configuration**:
 
 - **Site URL**: `fridgecheck://` (the app scheme; any dev value works)
 - **Redirect URLs** — add:
-  - `fridgecheck://reset-password`
-  - `fridgecheck://**` (covers future deep links)
+  - `fridgecheck://auth/callback` — sign-up confirmations land here
+  - `fridgecheck://reset-password` — recovery emails land here
+  - `fridgecheck://**` — wildcard covering future deep links
+  - `exp://**` — Expo Go development (`exp://<host>:<port>/--/…`)
 
-The app's `sendPasswordReset` passes `redirectTo:
-fridgecheck://reset-password`; the recovery email then deep-links back into
-the app, which completes the flow on the reset screen (both implicit
-`#access_token` and PKCE `?code` forms are handled).
+The app generates these URLs dynamically with `Linking.createURL`
+(`src/lib/auth-links.ts`), so sign-up passes `emailRedirectTo` and
+password reset passes `redirectTo` — no hardcoded hosts. Both the
+callback route (`src/app/auth/callback.tsx`) and the reset screen handle
+implicit `#access_token` fragments and PKCE `?code` params; expired links
+surface an error card instead of looping.
 
-> Expo Go note: deep links into Expo Go use `exp://<host>:8081/--/…`.
-> For password reset inside Expo Go you can instead paste the token URL —
-> or run a dev build where `fridgecheck://` resolves natively.
+> Expo Go note: email links carry `exp://<lan-ip>:8081/--/…` URLs — they
+> only resolve on a device on the same network with Metro running. A dev
+> build makes `fridgecheck://` work everywhere.
 
 ## 5. Environment variables
 

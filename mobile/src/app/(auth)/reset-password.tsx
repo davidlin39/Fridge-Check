@@ -8,7 +8,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -17,27 +16,19 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useURL } from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Brand } from '@/constants/theme';
+import { parseAuthLink } from '@/lib/auth-links';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/store/AuthContext';
 
-function parseFragment(url: string): Record<string, string> {
-  const hash = url.split('#')[1];
-  if (!hash) return {};
-  return Object.fromEntries(
-    hash.split('&').map((kv) => {
-      const [k, v = ''] = kv.split('=');
-      return [k, decodeURIComponent(v)];
-    }),
-  );
-}
-
 export default function ResetPasswordScreen() {
   const auth = useAuth();
-  const params = useLocalSearchParams<{ code?: string }>();
+  const params = useLocalSearchParams<{ code?: string; error?: string }>();
+  const url = useURL();
   const [ready, setReady] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
@@ -50,20 +41,29 @@ export default function ResetPasswordScreen() {
     let cancelled = false;
     (async () => {
       try {
+        // A newer deep link can arrive while mounted — drop stale errors.
+        if (!cancelled) setLinkError(null);
+        const link = url ? parseAuthLink(url) : null;
+        const code = params.code ?? link?.code ?? null;
+
+        if (link?.error || params.error) {
+          if (!cancelled) {
+            setLinkError('This reset link is invalid or expired — request a new one.');
+          }
+          return;
+        }
         // PKCE flow: ?code= arrives as a normal route param.
-        if (params.code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(params.code);
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) throw new Error(error.message);
           if (!cancelled) setReady(true);
           return;
         }
         // Implicit flow: tokens ride in the URL fragment.
-        const url = await Linking.getInitialURL();
-        const frag = url ? parseFragment(url) : {};
-        if (frag.access_token && frag.refresh_token) {
+        if (link?.accessToken && link?.refreshToken) {
           const { error } = await supabase.auth.setSession({
-            access_token: frag.access_token,
-            refresh_token: frag.refresh_token,
+            access_token: link.accessToken,
+            refresh_token: link.refreshToken,
           });
           if (error) throw new Error(error.message);
           if (!cancelled) setReady(true);
@@ -87,7 +87,7 @@ export default function ResetPasswordScreen() {
     return () => {
       cancelled = true;
     };
-  }, [params.code]);
+  }, [params.code, params.error, url]);
 
   const submit = async () => {
     if (password.length < 6) {

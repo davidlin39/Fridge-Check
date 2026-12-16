@@ -15,6 +15,7 @@ import React, {
 } from 'react';
 import type { Session } from '@supabase/supabase-js';
 
+import { authCallbackUrl, resetPasswordUrl } from '@/lib/auth-links';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { clearLocalStateForSignOut } from '@/lib/local-state';
 
@@ -37,9 +38,6 @@ export interface AuthStore {
 }
 
 const AuthContext = createContext<AuthStore | null>(null);
-
-/** deep-link target for password recovery — must match Supabase redirect config */
-export const RESET_PASSWORD_URL = 'fridgecheck://reset-password';
 
 function authError(err: { message?: string } | null): Error {
   return new Error(err?.message ?? 'Something went wrong. Please try again.');
@@ -83,7 +81,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { data: { display_name: email.split('@')[0] } },
+          options: {
+            data: { display_name: email.split('@')[0] },
+            // Environment-aware: fridgecheck:// in builds, exp:// in Expo Go.
+            emailRedirectTo: authCallbackUrl(),
+          },
         });
         if (error) throw authError(error);
         // Email confirmation enabled → no session until the link is clicked.
@@ -96,7 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       sendPasswordReset: async (email) => {
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: RESET_PASSWORD_URL,
+          redirectTo: resetPasswordUrl(),
         });
         if (error) throw authError(error);
       },

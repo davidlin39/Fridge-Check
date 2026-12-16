@@ -21,7 +21,9 @@ function useProtectedRoute() {
 
   useEffect(() => {
     if (loading) return;
-    const inAuthGroup = segments[0] === '(auth)';
+    // `(auth)` holds the sign-in stack; `auth/callback` is the deep-link
+    // landing route and must not be redirected mid-processing.
+    const inAuthGroup = segments[0] === '(auth)' || segments[0] === 'auth';
     if (!session && !inAuthGroup) {
       router.replace('/sign-in');
     } else if (session && inAuthGroup && segments[1] !== 'reset-password') {
