@@ -17,6 +17,8 @@ import {
   invToRow,
   listFromRow,
   listToRow,
+  prefFromRow,
+  prefToRow,
   purchaseFromRow,
   purchaseToRow,
   recipeFromRow,
@@ -35,14 +37,16 @@ export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
 
 /** Fetches the full account state. Throws on network failure. */
 export async function loadRemoteState(): Promise<AppState> {
-  const [inv, list, scans, purchases, recipes] = await Promise.all([
+  const [inv, list, scans, purchases, recipes, prefs] = await Promise.all([
     supabase.from('inventory_items').select('*').order('added_at'),
     supabase.from('shopping_list_items').select('*').order('added_at'),
     supabase.from('scan_history').select('*').order('created_at', { ascending: false }),
     supabase.from('purchase_history').select('*').order('purchased_at'),
     supabase.from('saved_recipes').select('*').order('created_at'),
+    supabase.from('ingredient_preferences').select('*').order('created_at'),
   ]);
-  const err = inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error;
+  const err =
+    inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ?? prefs.error;
   if (err) throw new Error(err.message);
   return {
     inventory: (inv.data ?? []).map(invFromRow),
@@ -50,12 +54,13 @@ export async function loadRemoteState(): Promise<AppState> {
     scans: (scans.data ?? []).map(scanFromRow),
     purchases: (purchases.data ?? []).map(purchaseFromRow),
     savedRecipes: (recipes.data ?? []).map(recipeFromRow),
+    preferences: (prefs.data ?? []).map(prefFromRow),
   };
 }
 
 // ---------- replay-diff sync ----------
 
-export type TableName = 'inventory' | 'list' | 'scans' | 'purchases' | 'recipes';
+export type TableName = 'inventory' | 'list' | 'scans' | 'purchases' | 'recipes' | 'prefs';
 
 interface TableSpec {
   table: string;
@@ -70,6 +75,7 @@ const TABLES: Record<TableName, TableSpec> = {
   scans: { table: 'scan_history', toRow: scanToRow as TableSpec['toRow'], appendOnly: true },
   purchases: { table: 'purchase_history', toRow: purchaseToRow as TableSpec['toRow'], appendOnly: true },
   recipes: { table: 'saved_recipes', toRow: recipeToRow as TableSpec['toRow'] },
+  prefs: { table: 'ingredient_preferences', toRow: prefToRow as TableSpec['toRow'] },
 };
 
 /**

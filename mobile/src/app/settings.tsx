@@ -112,6 +112,23 @@ export default function SettingsScreen() {
           />
         </Card>
 
+        <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>PERSONALIZATION</Text>
+        <Card style={styles.group}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/essentials')}
+            style={styles.row}>
+            <Ionicons name="star-outline" size={20} color={Brand.green700} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>My Essentials</Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                Learned staples and restock preferences
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+          </Pressable>
+        </Card>
+
         <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>DATA</Text>
         <Card style={styles.group}>
           <Pressable

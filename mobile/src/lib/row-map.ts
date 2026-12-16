@@ -7,6 +7,7 @@ import { defaultLocationFor } from '@/domain/categories';
 import type { AppState } from '@/lib/app-state';
 import type {
   Category,
+  IngredientPreference,
   InventoryItem,
   Meal,
   Purchase,
@@ -125,6 +126,31 @@ export const recipeFromRow = (r: Record<string, unknown>): Meal => ({
     : undefined,
 });
 
+export const prefToRow = (userId: string, p: IngredientPreference) => ({
+  id: p.id,
+  user_id: userId,
+  normalized_name: p.normalizedName,
+  display_name: p.displayName,
+  preference: p.preference ?? null,
+  preferred_quantity: p.preferredQuantity ?? null,
+  preferred_unit: p.preferredUnit ?? null,
+  dismissed_until: p.dismissedUntil ?? null,
+  created_at: p.createdAt,
+  updated_at: p.updatedAt,
+});
+
+export const prefFromRow = (r: Record<string, unknown>): IngredientPreference => ({
+  id: r.id as string,
+  normalizedName: r.normalized_name as string,
+  displayName: r.display_name as string,
+  preference: (r.preference as IngredientPreference['preference'] | null) ?? undefined,
+  preferredQuantity: (r.preferred_quantity as number | null) ?? undefined,
+  preferredUnit: (r.preferred_unit as Unit | null) ?? undefined,
+  dismissedUntil: (r.dismissed_until as string | null) ?? undefined,
+  createdAt: r.created_at as string,
+  updatedAt: r.updated_at as string,
+});
+
 /** The set of row ids believed to exist remotely, per collection. */
 export interface RemoteIds {
   inventory: Set<string>;
@@ -132,6 +158,7 @@ export interface RemoteIds {
   scans: Set<string>;
   purchases: Set<string>;
   recipes: Set<string>;
+  prefs: Set<string>;
 }
 
 export const emptyRemoteIds = (): RemoteIds => ({
@@ -140,6 +167,7 @@ export const emptyRemoteIds = (): RemoteIds => ({
   scans: new Set(),
   purchases: new Set(),
   recipes: new Set(),
+  prefs: new Set(),
 });
 
 export function remoteIdsFromState(state: AppState): RemoteIds {
@@ -149,6 +177,7 @@ export function remoteIdsFromState(state: AppState): RemoteIds {
     scans: new Set(state.scans.map((i) => i.id)),
     purchases: new Set(state.purchases.map((i) => i.id)),
     recipes: new Set(state.savedRecipes.map((i) => i.id)),
+    prefs: new Set(state.preferences.map((i) => i.id)),
   };
 }
 
@@ -182,5 +211,6 @@ export function remapLegacy(
       batchId: batch,
     })),
     savedRecipes: [],
+    preferences: [],
   };
 }

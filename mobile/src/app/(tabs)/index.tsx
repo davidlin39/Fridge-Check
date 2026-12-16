@@ -1,18 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Link, router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { mealImage } from '@/data/food-images';
+import { FoodThumb } from '@/components/food-thumb';
 import {
   expiringSoon,
   restockSuggestions,
   stockStatus,
 } from '@/domain/inventory';
+import { restockRecommendations } from '@/domain/personalization';
 import { suggestMeals } from '@/domain/meals';
 import { UNIT_LABELS } from '@/domain/categories';
 import { Brand, Radius, Spacing } from '@/constants/theme';
@@ -56,6 +58,7 @@ export default function HomeScreen() {
     migrationOffer,
     importLegacyData,
     dismissMigration,
+    dismissRecommendation,
   } = useAppStore();
   const { displayName } = useAuth();
   const userName = displayName ?? 'there';
@@ -68,6 +71,31 @@ export default function HomeScreen() {
   const onList = new Set(listOpen.map((it) => it.name.toLowerCase()));
   const meals = suggestMeals(state.inventory, 4);
   const lastScan = state.scans[0];
+
+  const essentials = useMemo(
+    () =>
+      restockRecommendations({
+        inventory: state.inventory,
+        scans: state.scans,
+        purchases: state.purchases,
+        preferences: state.preferences,
+        listNames: new Set(
+          state.shoppingList.filter((it) => !it.checked).map((it) => it.name),
+        ),
+      }).slice(0, 5),
+    [state],
+  );
+  const confirmed = essentials.filter((r) => !r.requiresConfirmation);
+
+  const addEssential = (r: (typeof essentials)[number]) =>
+    addListItem({
+      name: r.name,
+      category: r.category,
+      quantity: r.quantity,
+      unit: r.unit,
+      source: 'restock',
+      reason: r.explanation,
+    });
 
   return (
     <Screen
@@ -173,6 +201,67 @@ export default function HomeScreen() {
           </Pressable>
         </Link>
       </View>
+
+      {essentials.length > 0 && (
+        <Card>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>
+              Your usual essentials
+            </Text>
+            {confirmed.length > 1 ? (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.addChip}
+                onPress={() => confirmed.forEach(addEssential)}>
+                <Ionicons name="add" size={16} color={Brand.green900} />
+                <Text style={styles.addChipText}>Add all</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() => router.push('/essentials')}>
+                <Text style={styles.seeAll}>Manage</Text>
+              </Pressable>
+            )}
+          </View>
+          {essentials.map((r, i) => (
+            <View
+              key={r.key}
+              style={[styles.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+              <FoodThumb name={r.name} category={r.category} size={36} />
+              <View style={styles.rowText}>
+                <Text style={[styles.rowName, { color: theme.text }]}>{r.name}</Text>
+                <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
+                  {r.explanation}
+                </Text>
+              </View>
+              <Badge
+                label={
+                  r.type === 'out' ? 'Out' :
+                  r.type === 'low' ? 'Low' :
+                  r.type === 'missing' ? 'Missing' : 'Check'
+                }
+                tone={r.type === 'out' ? 'red' : r.type === 'low' ? 'amber' : 'neutral'}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Add ${r.name} to shopping list`}
+                style={styles.addChip}
+                onPress={() => addEssential(r)}>
+                <Ionicons name="add" size={16} color={Brand.green900} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Dismiss ${r.name}`}
+                hitSlop={8}
+                onPress={() => dismissRecommendation(r.name)}>
+                <Ionicons name="close" size={16} color={theme.textSecondary} />
+              </Pressable>
+            </View>
+          ))}
+        </Card>
+      )}
 
       {expiring.length > 0 && (
         <Card>

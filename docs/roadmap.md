@@ -65,7 +65,22 @@
 - [x] Backend: Supabase Bearer verification + per-user rate limiting on
       `/api/scan/*` (`/health` stays open)
 - [x] Saved recipes persisted (`saved_recipes`)
-- [ ] Phase 5 personalization (habit scoring, household sharing)
+
+## Phase 5 — Personalized fridge memory + intelligent restocking (current)
+
+- [x] Personalization engine (`domain/personalization.ts`): ingredient
+      normalization, scan/purchase/recency scoring (0.5/0.3/0.2 weights,
+      reweighted when a signal is missing), staple classification with a
+      minimum-history gate — see `docs/personalization.md`
+- [x] `ingredient_preferences` table (migration `0002`, RLS + unique
+      per-user key): always-stock, never-suggest, dismiss-until
+- [x] Personalized restocking: out / low / missing / possible-missing
+      recommendations with explanations, list dedupe, dismiss + restore
+- [x] Home "Your usual essentials" + "My Essentials" screen (learned
+      habits, overrides, dismissed/disabled management, common-staples
+      picker for new users)
+- [ ] Phase 6 household sharing / notifications
+- [ ] Phase 7 predictive depletion
 - [ ] Production hardening (EAS build, SMTP, deploy)
 
 ## Milestone 4 — Polish & release

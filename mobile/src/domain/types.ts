@@ -109,6 +109,26 @@ export interface Meal {
   instructions?: string[];
 }
 
+export type IngredientPreferenceKind = 'always' | 'never';
+
+/** Per-ingredient user preference — overrides learned scores. */
+export interface IngredientPreference {
+  id: string;
+  /** normalizeIngredient() key — uniqueness anchor per user. */
+  normalizedName: string;
+  displayName: string;
+  /** 'always' = keep stocked; 'never' = no recommendations. Absent on
+   * dismiss-only rows (dismissedUntil set without a preference). */
+  preference?: IngredientPreferenceKind;
+  /** Suggested restock amount when the user set one. */
+  preferredQuantity?: number;
+  preferredUnit?: Unit;
+  /** ISO timestamp — dismissed recommendations hide until then. */
+  dismissedUntil?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Purchase {
   id: string;
   name: string;

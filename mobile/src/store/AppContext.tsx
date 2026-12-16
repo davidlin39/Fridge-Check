@@ -46,7 +46,9 @@ import type {
   Meal,
   Purchase,
   ScanRecord,
+  Unit,
 } from '@/domain/types';
+import { DEFAULT_PERSONALIZATION, normalizeIngredient } from '@/domain/personalization';
 import { detectionsToDrafts } from '@/domain/scan';
 import {
   adjustListQuantity,
@@ -103,7 +105,19 @@ type Action =
       imageUri?: string;
     }
   | { type: 'recipes/save'; meal: Meal }
-  | { type: 'recipes/remove'; id: string };
+  | { type: 'recipes/remove'; id: string }
+  | {
+      type: 'prefs/upsert';
+      patch: {
+        normalizedName: string;
+        displayName: string;
+        preference?: 'always' | 'never';
+        preferredQuantity?: number;
+        preferredUnit?: Unit;
+        dismissedUntil?: string | null;
+      };
+    }
+  | { type: 'prefs/remove'; normalizedName: string };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -182,6 +196,53 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, savedRecipes: [...state.savedRecipes, action.meal] };
     case 'recipes/remove':
       return { ...state, savedRecipes: state.savedRecipes.filter((m) => m.id !== action.id) };
+    case 'prefs/upsert': {
+      const { patch } = action;
+      const now = new Date().toISOString();
+      const existing = state.preferences.find(
+        (p) => p.normalizedName === patch.normalizedName,
+      );
+      if (existing) {
+        return {
+          ...state,
+          preferences: state.preferences.map((p) =>
+            p.id === existing.id
+              ? {
+                  ...p,
+                  ...patch,
+                  dismissedUntil:
+                    patch.dismissedUntil === null ? undefined : patch.dismissedUntil ?? p.dismissedUntil,
+                  updatedAt: now,
+                }
+              : p,
+          ),
+        };
+      }
+      return {
+        ...state,
+        preferences: [
+          ...state.preferences,
+          {
+            id: genId(),
+            normalizedName: patch.normalizedName,
+            displayName: patch.displayName,
+            preference: patch.preference,
+            preferredQuantity: patch.preferredQuantity,
+            preferredUnit: patch.preferredUnit,
+            dismissedUntil: patch.dismissedUntil ?? undefined,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      };
+    }
+    case 'prefs/remove':
+      return {
+        ...state,
+        preferences: state.preferences.filter(
+          (p) => p.normalizedName !== action.normalizedName,
+        ),
+      };
     default:
       return state;
   }
@@ -194,6 +255,7 @@ const seedState = (): AppState => ({
   scans: SEED_SCANS.map((i) => ({ ...i, id: genId() })),
   purchases: SEED_PURCHASES.map((i) => ({ ...i, id: genId() })),
   savedRecipes: [],
+  preferences: [],
 });
 
 export interface AppStore {
@@ -223,6 +285,21 @@ export interface AppStore {
   ) => void;
   saveRecipe: (meal: Omit<Meal, 'id'>) => void;
   removeRecipe: (id: string) => void;
+  /** 'Always keep stocked' — overrides learned scores. */
+  alwaysStock: (
+    name: string,
+    opts?: { quantity?: number; unit?: Unit },
+  ) => void;
+  /** Stop the 'always' preference for an item (removes the pref row). */
+  stopAlwaysStocking: (name: string) => void;
+  /** Never recommend this item. */
+  disableRecommendations: (name: string) => void;
+  /** Re-enable recommendations for a 'never' item. */
+  enableRecommendations: (name: string) => void;
+  /** Hide a recommendation for the configured dismiss window. */
+  dismissRecommendation: (name: string) => void;
+  /** Undo a dismissal early. */
+  restoreRecommendation: (name: string) => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -301,6 +378,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(userId, synced, remoteIds, 'list', state.shoppingList, setSyncError);
   useCollectionSync(userId, synced, remoteIds, 'scans', state.scans, setSyncError);
   useCollectionSync(userId, synced, remoteIds, 'recipes', state.savedRecipes, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'prefs', state.preferences, setSyncError);
 
   const store = useMemo<AppStore>(
     () => ({
@@ -368,6 +446,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saveRecipe: (meal) =>
         dispatch({ type: 'recipes/save', meal: { ...meal, id: genId() } }),
       removeRecipe: (id) => dispatch({ type: 'recipes/remove', id }),
+      alwaysStock: (name, opts) =>
+        dispatch({
+          type: 'prefs/upsert',
+          patch: {
+            normalizedName: normalizeIngredient(name),
+            displayName: name.trim(),
+            preference: 'always',
+            preferredQuantity: opts?.quantity,
+            preferredUnit: opts?.unit,
+            dismissedUntil: null,
+          },
+        }),
+      stopAlwaysStocking: (name) =>
+        dispatch({ type: 'prefs/remove', normalizedName: normalizeIngredient(name) }),
+      disableRecommendations: (name) =>
+        dispatch({
+          type: 'prefs/upsert',
+          patch: {
+            normalizedName: normalizeIngredient(name),
+            displayName: name.trim(),
+            preference: 'never',
+          },
+        }),
+      enableRecommendations: (name) =>
+        dispatch({ type: 'prefs/remove', normalizedName: normalizeIngredient(name) }),
+      dismissRecommendation: (name) =>
+        dispatch({
+          type: 'prefs/upsert',
+          patch: {
+            normalizedName: normalizeIngredient(name),
+            displayName: name.trim(),
+            dismissedUntil: new Date(
+              Date.now() + DEFAULT_PERSONALIZATION.dismissDays * 86_400_000,
+            ).toISOString(),
+          },
+        }),
+      restoreRecommendation: (name) => {
+        const key = normalizeIngredient(name);
+        const pref = state.preferences.find((p) => p.normalizedName === key);
+        // A dismiss-only row disappears entirely once restored.
+        if (pref && !pref.preference) {
+          dispatch({ type: 'prefs/remove', normalizedName: key });
+        } else {
+          dispatch({
+            type: 'prefs/upsert',
+            patch: { normalizedName: key, displayName: name.trim(), dismissedUntil: null },
+          });
+        }
+      },
       importLegacyData: async () => {
         if (!userId) return;
         const legacy = await readLegacyState();
@@ -421,7 +548,7 @@ function useCollectionSync(
   userId: string | null,
   synced: React.MutableRefObject<boolean>,
   remoteIds: React.MutableRefObject<RemoteIds>,
-  collection: 'inventory' | 'list' | 'scans' | 'recipes',
+  collection: 'inventory' | 'list' | 'scans' | 'recipes' | 'prefs',
   items: { id: string }[],
   setSyncError: (v: boolean) => void,
 ) {

@@ -4,6 +4,7 @@
  */
 
 import type {
+  IngredientPreference,
   InventoryItem,
   Meal,
   Purchase,
@@ -17,6 +18,7 @@ export interface AppState {
   scans: ScanRecord[];
   purchases: Purchase[];
   savedRecipes: Meal[];
+  preferences: IngredientPreference[];
 }
 
 export const emptyState = (): AppState => ({
@@ -25,6 +27,7 @@ export const emptyState = (): AppState => ({
   scans: [],
   purchases: [],
   savedRecipes: [],
+  preferences: [],
 });
 
 /** True when a snapshot has no user data worth migrating or caching. */
@@ -35,6 +38,7 @@ export function isEmptyState(state: Partial<AppState> | null | undefined): boole
     (state.shoppingList?.length ?? 0) === 0 &&
     (state.purchases?.length ?? 0) === 0 &&
     (state.scans?.length ?? 0) === 0 &&
-    (state.savedRecipes?.length ?? 0) === 0
+    (state.savedRecipes?.length ?? 0) === 0 &&
+    (state.preferences?.length ?? 0) === 0
   );
 }

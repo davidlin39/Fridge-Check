@@ -19,6 +19,11 @@ Everything here is dev-scope; nothing is deployed to production.
 RLS policies on all of them, a sign-up profile trigger, the transactional
 `record_purchases` RPC, and `delete_account`.
 
+`supabase/migrations/0002_personalization.sql` adds `ingredient_preferences`
+(always-stock / never-suggest / dismiss-until, unique per user + normalized
+name, RLS, `updated_at` trigger). Apply both — `0002` is idempotent and can
+be re-run safely.
+
 **Option A — SQL editor** (no CLI needed): Dashboard → **SQL Editor** →
 paste the file → **Run**.
 

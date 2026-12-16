@@ -72,7 +72,7 @@ describe('row mapping round-trips', () => {
 
 describe('remote id tracking', () => {
   it('remoteIdsFromState captures every collection', () => {
-    const s: AppState = { inventory: [inv], shoppingList: [li], scans: [sc], purchases: [pu], savedRecipes: [meal] };
+    const s: AppState = { inventory: [inv], shoppingList: [li], scans: [sc], purchases: [pu], savedRecipes: [meal], preferences: [] };
     const ids = remoteIdsFromState(s);
     expect(ids.inventory.has('i-1')).toBe(true);
     expect(ids.list.has('l-1')).toBe(true);
