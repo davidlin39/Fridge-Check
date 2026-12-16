@@ -1,0 +1,71 @@
+# Fridge Check — Mobile
+
+AI-powered grocery shopping assistant built with Expo, React Native,
+TypeScript, and Expo Router. Inventory + lists live in AsyncStorage; image
+recognition runs through the FastAPI backend in `../backend` (OpenAI key
+stays server-side — the app only uploads photos, after asking consent).
+
+## Features
+
+- **Home** — personalized greeting, kitchen stats (in stock / running low /
+  expiring), expiring-soon list, restock suggestions, "Tonight's ideas" meal
+  cards, shopping list preview, profile → settings
+- **My Fridge** — searchable inventory, category filter chips, fridge /
+  freezer / pantry sections, food photos, expiry badges, quantity steppers,
+  staple (star) toggle, swipe-to-delete, add/edit modal with expiry picker
+- **Scan** — live camera preview (expo-camera), photo-library multi-select,
+  retake/keep preview, one-time AI consent, compressed upload to the
+  backend's vision endpoint, scanning animation, editable detections with
+  confidence + "check qty" badges, retry on failure, confirm into inventory,
+  scan history with thumbnails
+- **Meals** — dish search, recipe screenshot import via `/api/scan/recipe`
+  with extracted-vs-inferred labeling and visible instructions, recipe
+  cards with photos and coverage bars, servings stepper that rescales
+  ingredients, per-ingredient have/need comparison, "add missing to list"
+- **Shopping List** — manual entry, running-low quick adds, category
+  grouping, checkboxes, quantity steppers, per-item reason ("Running low",
+  "For Creamy Tomato Pasta"), progress bar, swipe-to-delete, "mark purchased"
+  moves items into inventory + purchase history
+- **Settings** (modal) — profile, preference toggles, reset demo data
+
+Recognition calls the backend through `src/services/recognition.ts`
+(`HttpRecognizer`). Set `EXPO_PUBLIC_MOCK_AI=1` in `.env` to force the
+clearly-labeled mock mode — no backend required.
+
+## Run locally (Expo Go)
+
+```bash
+cd mobile
+npm install
+npx expo start
+```
+
+Then scan the QR code with **Expo Go** (iOS/Android), or press `i` / `a` for a
+simulator/emulator, or `w` for web.
+
+## Checks
+
+```bash
+npx tsc --noEmit    # typecheck
+npm test            # vitest — domain logic (inventory, list, meals, expiry)
+npx expo lint       # lint
+```
+
+## Project layout
+
+```
+src/
+├── app/
+│   ├── (tabs)/        # Home, My Fridge, Scan, Meals, Shopping List
+│   ├── settings.tsx   # modal screen
+│   └── _layout.tsx    # Stack + gesture-handler root
+├── components/        # cards, badges, tab bar, editor modal, FoodThumb, …
+├── constants/         # theme tokens (palette, spacing, radii)
+├── data/              # mock.ts seeds, food-images.ts photo map
+├── domain/            # pure business logic (unit-tested)
+├── lib/api.ts         # backend client (unused while recognition is mocked)
+├── services/          # recognition.ts — detection seam (mock → real API)
+└── store/             # AppContext — useReducer store + AsyncStorage
+```
+
+See `../docs/architecture.md` and `../docs/roadmap.md` for the bigger picture.

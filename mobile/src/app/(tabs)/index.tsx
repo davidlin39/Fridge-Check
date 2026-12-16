@@ -1,0 +1,511 @@
+import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { Link, router } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { Screen } from '@/components/screen';
+import { Badge, type BadgeTone } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { mealImage } from '@/data/food-images';
+import { USER_NAME } from '@/data/mock';
+import {
+  expiringSoon,
+  restockSuggestions,
+  stockStatus,
+} from '@/domain/inventory';
+import { suggestMeals } from '@/domain/meals';
+import { UNIT_LABELS } from '@/domain/categories';
+import { Brand, Radius, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { useAppStore } from '@/store/AppContext';
+
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function expiryLabel(daysLeft: number): string {
+  if (daysLeft < 0) return 'Expired';
+  if (daysLeft === 0) return 'Today';
+  if (daysLeft === 1) return 'Tomorrow';
+  return `${daysLeft}d left`;
+}
+
+function expiryTone(daysLeft: number): BadgeTone {
+  if (daysLeft <= 1) return 'red';
+  if (daysLeft <= 3) return 'amber';
+  return 'neutral';
+}
+
+export default function HomeScreen() {
+  const theme = useTheme();
+  const { state, addListItem } = useAppStore();
+
+  const lowCount = state.inventory.filter((it) => stockStatus(it) === 'low').length;
+  const expiring = expiringSoon(state.inventory, 4).slice(0, 3);
+  const listOpen = state.shoppingList.filter((it) => !it.checked);
+  const suggestions = restockSuggestions(state.inventory).slice(0, 4);
+  const onList = new Set(listOpen.map((it) => it.name.toLowerCase()));
+  const meals = suggestMeals(state.inventory, 4);
+  const lastScan = state.scans[0];
+
+  return (
+    <Screen
+      header={
+        <View style={styles.header}>
+          <View style={styles.headerTop}>
+            <View style={styles.logoRow}>
+              <View style={styles.logoMark}>
+                <Ionicons name="leaf" size={17} color="#FFFFFF" />
+              </View>
+              <Text style={[styles.logoText, { color: theme.text }]}>Fridge Check</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Profile and settings"
+              onPress={() => router.push('/settings')}
+              style={[styles.avatarBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <Text style={styles.avatarText}>{USER_NAME[0]}</Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.greeting, { color: theme.text }]}>
+            {greeting()}, {USER_NAME}
+          </Text>
+          <Text style={[styles.subGreeting, { color: theme.textSecondary }]}>
+            Here&apos;s what your kitchen looks like today.
+          </Text>
+        </View>
+      }>
+      <View style={styles.statsRow}>
+        <StatCard label="In stock" value={state.inventory.length} icon="cube-outline" />
+        <StatCard label="Running low" value={lowCount} icon="alert-circle-outline" accent={Brand.amber} />
+        <StatCard label="Expiring" value={expiring.length} icon="time-outline" accent={Brand.red} />
+        <StatCard label="On the list" value={listOpen.length} icon="cart-outline" accent={Brand.green500} />
+      </View>
+
+      <View style={styles.actionsRow}>
+        <Link href="/scan" asChild>
+          <Pressable style={StyleSheet.flatten([styles.actionCard, { backgroundColor: Brand.green900 }])}>
+            <Ionicons name="scan" size={26} color="#FFFFFF" />
+            <Text style={styles.actionTitle}>Scan fridge</Text>
+            <Text style={styles.actionSub}>Detect what&apos;s inside</Text>
+          </Pressable>
+        </Link>
+        <Link href="/meals" asChild>
+          <Pressable style={StyleSheet.flatten([styles.actionCard, { backgroundColor: Brand.green100 }])}>
+            <Ionicons name="restaurant" size={26} color={Brand.green900} />
+            <Text style={[styles.actionTitle, { color: Brand.green900 }]}>Plan a meal</Text>
+            <Text style={[styles.actionSub, { color: Brand.green700 }]}>
+              Shop for a recipe
+            </Text>
+          </Pressable>
+        </Link>
+      </View>
+
+      {expiring.length > 0 && (
+        <Card>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>Expiring soon</Text>
+            <Badge label="Use it or lose it" tone="amber" />
+          </View>
+          {expiring.map(({ item, daysLeft }, i) => (
+            <View
+              key={item.id}
+              style={[styles.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+              <View style={styles.rowText}>
+                <Text style={[styles.rowName, { color: theme.text }]}>{item.name}</Text>
+                <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
+                  {item.quantity} {UNIT_LABELS[item.unit]} · {item.location}
+                </Text>
+              </View>
+              <Badge label={expiryLabel(daysLeft)} tone={expiryTone(daysLeft)} />
+            </View>
+          ))}
+        </Card>
+      )}
+
+      {suggestions.length > 0 && (
+        <Card>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>Restock suggestions</Text>
+            <Badge label="Learned habits" tone="green" />
+          </View>
+          {suggestions.map((s, i) => {
+            const alreadyOnList = onList.has(s.name.toLowerCase());
+            return (
+              <View
+                key={s.name}
+                style={[styles.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowName, { color: theme.text }]}>{s.name}</Text>
+                  <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
+                    {s.reason === 'out' ? 'Out of stock' : 'Running low'}
+                  </Text>
+                </View>
+                {alreadyOnList ? (
+                  <Badge label="On list" tone="neutral" />
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      addListItem({
+                        name: s.name,
+                        category: s.category,
+                        quantity: s.quantity,
+                        unit: s.unit,
+                        source: 'restock',
+                        reason: s.reason === 'out' ? 'Out of stock' : 'Running low',
+                      })
+                    }
+                    style={styles.addChip}>
+                    <Ionicons name="add" size={16} color={Brand.green900} />
+                    <Text style={styles.addChipText}>Add</Text>
+                  </Pressable>
+                )}
+              </View>
+            );
+          })}
+        </Card>
+      )}
+
+      <View>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Tonight&apos;s ideas</Text>
+          <Link href="/meals" asChild>
+            <Pressable accessibilityRole="button" hitSlop={8}>
+              <Text style={styles.seeAll}>See all</Text>
+            </Pressable>
+          </Link>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mealRow}>
+          {meals.map(({ meal, coverage }) => (
+            <MealCard key={meal.id} id={meal.id} name={meal.name} coverage={coverage}
+              prepMinutes={meal.prepMinutes}
+              onPress={() => router.push({ pathname: '/meals', params: { dish: meal.name } })} />
+          ))}
+        </ScrollView>
+      </View>
+
+      <Card>
+        <View style={styles.cardHeader}>
+          <Text style={[styles.cardTitle, { color: theme.text }]}>Shopping list</Text>
+          <Link href="/list" asChild>
+            <Pressable accessibilityRole="button" hitSlop={8}>
+              <Text style={styles.seeAll}>View all</Text>
+            </Pressable>
+          </Link>
+        </View>
+        {listOpen.length === 0 ? (
+          <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
+            List is clear — you&apos;re all stocked.
+          </Text>
+        ) : (
+          listOpen.slice(0, 3).map((it, i) => (
+            <View
+              key={it.id}
+              style={[styles.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+              <Ionicons name="ellipse-outline" size={14} color={theme.textSecondary} />
+              <View style={styles.rowText}>
+                <Text style={[styles.rowName, { color: theme.text }]}>{it.name}</Text>
+              </View>
+              <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
+                {it.quantity} {UNIT_LABELS[it.unit]}
+              </Text>
+            </View>
+          ))
+        )}
+        {listOpen.length > 3 && (
+          <Text style={[styles.moreText, { color: theme.textSecondary }]}>
+            +{listOpen.length - 3} more on the list
+          </Text>
+        )}
+      </Card>
+
+      {lastScan && (
+        <Card style={styles.lastScanCard}>
+          <View style={styles.scanIcon}>
+            <Ionicons name="scan" size={18} color={Brand.green700} />
+          </View>
+          <View style={styles.rowText}>
+            <Text style={[styles.rowName, { color: theme.text }]}>
+              Last scan · {lastScan.detections.length} items
+            </Text>
+            <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
+              {formatDate(lastScan.createdAt)}
+            </Text>
+          </View>
+        </Card>
+      )}
+    </Screen>
+  );
+}
+
+function MealCard({
+  id,
+  name,
+  coverage,
+  prepMinutes,
+  onPress,
+}: {
+  id: string;
+  name: string;
+  coverage: number;
+  prepMinutes: number;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const [imgFailed, setImgFailed] = useState(false);
+  const uri = imgFailed ? undefined : mealImage(id);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={[styles.mealCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+      <View style={[styles.mealImage, { backgroundColor: Brand.green100 }]}>
+        {uri ? (
+          <Image
+            source={{ uri }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            transition={150}
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <Ionicons name="restaurant" size={26} color={Brand.green700} />
+        )}
+      </View>
+      <View style={styles.mealBody}>
+        <Text style={[styles.mealName, { color: theme.text }]} numberOfLines={2}>
+          {name}
+        </Text>
+        <Text style={[styles.mealMeta, { color: theme.textSecondary }]}>
+          {Math.round(coverage * 100)}% stocked · ~{prepMinutes}m
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  icon,
+  accent = Brand.green700,
+}: {
+  label: string;
+  value: number;
+  icon: keyof typeof Ionicons.glyphMap;
+  accent?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Card style={styles.statCard}>
+      <Ionicons name={icon} size={18} color={accent} />
+      <Text style={[styles.statValue, { color: theme.text }]}>{value}</Text>
+      <Text style={[styles.statLabel, { color: theme.textSecondary }]}>{label}</Text>
+    </Card>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.three,
+    gap: Spacing.one,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.two,
+  },
+  logoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  logoMark: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: Brand.green900,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoText: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  avatarBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: Brand.green900,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  greeting: {
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  subGreeting: {
+    fontSize: 15,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  statCard: {
+    flex: 1,
+    gap: 3,
+    padding: Spacing.two + 4,
+  },
+  statValue: {
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  statLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  actionCard: {
+    flex: 1,
+    borderRadius: Radius.md,
+    padding: Spacing.three,
+    gap: 6,
+    minHeight: 116,
+    justifyContent: 'flex-end',
+  },
+  actionTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  actionSub: {
+    color: Brand.green300,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.two,
+  },
+  cardTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: Spacing.two,
+    gap: Spacing.two,
+  },
+  rowText: {
+    flex: 1,
+    gap: 2,
+  },
+  rowName: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  rowMeta: {
+    fontSize: 13,
+  },
+  addChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Brand.green100,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  addChipText: {
+    color: Brand.green900,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.two,
+    paddingHorizontal: Spacing.one,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  seeAll: {
+    color: Brand.green700,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  mealRow: {
+    gap: Spacing.two,
+    paddingRight: Spacing.three,
+  },
+  mealCard: {
+    width: 150,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  mealImage: {
+    height: 88,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mealBody: {
+    padding: Spacing.two + 4,
+    gap: 2,
+  },
+  mealName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mealMeta: {
+    fontSize: 12,
+  },
+  moreText: {
+    fontSize: 13,
+    marginTop: Spacing.one,
+  },
+  lastScanCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  scanIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: Brand.green100,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

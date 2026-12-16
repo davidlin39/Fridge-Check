@@ -1,0 +1,17 @@
+import { Tabs } from 'expo-router';
+
+import { TabBar } from '@/components/tab-bar';
+
+export default function TabsLayout() {
+  return (
+    <Tabs
+      tabBar={(props) => <TabBar {...props} />}
+      screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: 'transparent' } }}>
+      <Tabs.Screen name="index" options={{ title: 'Home' }} />
+      <Tabs.Screen name="fridge" options={{ title: 'My Fridge' }} />
+      <Tabs.Screen name="scan" options={{ title: 'Scan' }} />
+      <Tabs.Screen name="meals" options={{ title: 'Meals' }} />
+      <Tabs.Screen name="list" options={{ title: 'Shopping List' }} />
+    </Tabs>
+  );
+}

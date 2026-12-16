@@ -1,0 +1,62 @@
+# Fridge Check — Development Roadmap
+
+## Milestone 1 — Frontend foundation (current)
+
+- [x] Monorepo structure (`mobile/`, `backend/`, `docs/`)
+- [x] Five-tab navigation: Home, My Fridge, Scan, Meals, Shopping List
+- [x] Complete UI on realistic mock data — no network, no secrets
+- [x] Inventory CRUD (add / edit / delete / quantity stepper / status)
+- [x] Shopping list interactions (check off, dedupe, group by category,
+      clear purchased)
+- [x] Mock image recognition with review-and-confirm flow
+- [x] Meal-based shopping: compare recipe ingredients vs inventory, add
+      missing items to the list
+- [x] Unit tests for inventory and shopping list logic
+- [x] Runs in Expo Go
+
+## Phase 2 — Production-quality frontend (current)
+
+- [x] New palette (#185C45 / #F8FAF7 / #DDF2E3), iOS-native styling
+- [x] Floating tab bar with prominent raised center Scan button; settings modal
+- [x] AsyncStorage persistence (hydrate + save), loading splash, reset data
+- [x] Expiry tracking (`expiresAt`, expiring-soon surfaces, editor chips)
+- [x] My Fridge: search, category chips, location sections, food photos,
+      swipe-to-delete, staple stars
+- [x] Scan: live expo-camera preview, multi-photo library picks, retake,
+      scanning animation, editable detections, "simulated" labeling
+- [x] Meals: photo recipe cards, coverage bars, servings stepper (rescaled
+      ingredients), deep-link from Home
+- [x] Shopping list: qty steppers, per-item reasons, progress bar,
+      purchased → inventory, swipe-to-delete
+- [x] Recognition extracted behind `services/recognition.ts` seam
+- [x] Expanded domain tests (expiry, scaling, list quantity, suggestions)
+
+## Milestone 2 — Backend & persistence
+
+- FastAPI service: `/health`, `/inventory`, `/lists`, `/scans`, `/suggestions`
+- Supabase project: Postgres schema, migrations, row-level security
+- Supabase Auth integration in the app (email magic link to start)
+- Replace mock store with API client + offline cache
+- `.env` handling; secrets only on the backend
+
+## Phase 3 — AI-powered image recognition (current)
+
+- [x] FastAPI `POST /api/scan/fridge` + `POST /api/scan/recipe` on the OpenAI
+      Responses API with strict JSON-schema structured outputs
+- [x] Image validation via Pillow (format, ≤10 MB, ≤6 images); images are
+      never stored or logged
+- [x] Null quantities + `requires_confirmation` flags; extracted-vs-inferred
+      labeling for recipes
+- [x] Frontend: compression before upload, consent gate, progress feedback,
+      retry + network-error states, editable results with confidence badges
+- [x] `EXPO_PUBLIC_API_URL` backend config; `EXPO_PUBLIC_MOCK_AI` mock mode
+- [x] Backend pytest suite with mocked model responses
+- [ ] Habit learning: restock suggestions from purchase history
+- [ ] Auth + rate limiting before the backend leaves localhost
+
+## Milestone 4 — Polish & release
+
+- Push reminders for low stock / expiring items
+- Purchase history insights and household sharing
+- EAS build, TestFlight / Play internal track
+- App icon, splash, store listing assets
