@@ -26,7 +26,23 @@ stays server-side — the app only uploads photos, after asking consent).
   grouping, checkboxes, quantity steppers, per-item reason ("Running low",
   "For Creamy Tomato Pasta"), progress bar, swipe-to-delete, "mark purchased"
   moves items into inventory + purchase history
-- **Settings** (modal) — profile, preference toggles, reset demo data
+- **Settings** (modal) — profile, preference toggles, sign out, delete
+  account, reset demo data
+- **Auth** (`src/app/(auth)/`) — Supabase email/password sign-in + sign-up
+  with email confirmation, password reset via `fridgecheck://` deep link,
+  persistent sessions with auto token refresh, protected navigation
+
+## Persistence
+
+Accounts sync to Supabase (`src/lib/sync.ts` + `supabase/migrations/`):
+inventory, shopping list, scan history, purchases (transactional via the
+`record_purchases` RPC), and saved recipes. A per-account AsyncStorage
+cache keeps the app usable offline — changes replay automatically and a
+banner appears if sync fails. First sign-in offers a one-time import of
+any pre-auth local data; new accounts start empty.
+
+See `../docs/supabase-setup.md` for project setup, migrations, and email
+redirect configuration.
 
 Recognition calls the backend through `src/services/recognition.ts`
 (`HttpRecognizer`). Set `EXPO_PUBLIC_MOCK_AI=1` in `.env` to force the

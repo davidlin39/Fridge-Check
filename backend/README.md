@@ -72,21 +72,29 @@ automatically. To point elsewhere, set `EXPO_PUBLIC_API_URL` in
 
 ## Test the endpoints
 
+`/api/scan/*` requires a Supabase access token (`/health` is open):
+
 ```bash
-# liveness
+# liveness (no auth)
 curl http://127.0.0.1:8000/health
 
-# fridge scan (any photo works)
+# fridge scan — needs the app's Supabase JWT
 curl -X POST http://127.0.0.1:8000/api/scan/fridge \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -F "images=@fridge.jpg" -F "images=@shelf.png"
 
 # recipe screenshot
-curl -X POST http://127.0.0.1:8000/api/scan/recipe -F "images=@recipe.png"
+curl -X POST http://127.0.0.1:8000/api/scan/recipe \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -F "images=@recipe.png"
 ```
+
+`SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` must be set in `.env`; tokens
+are verified against `/auth/v1/user` and per-user rate-limited
+(`RATE_LIMIT_PER_MINUTE`, default 20). See `docs/supabase-setup.md`.
 
 ## Unit tests
 
-Mocked model responses — no API key needed, no paid calls:
+Mocked model + auth responses — no keys needed, no paid calls:
 
 ```bash
 .venv/bin/python -m pytest tests/ -q
@@ -94,6 +102,7 @@ Mocked model responses — no API key needed, no paid calls:
 
 ## Errors
 
-`400` invalid/missing/empty images · `413` too many or too large ·
-`415` unsupported format · `503` `OPENAI_API_KEY` not set ·
+`400` invalid/missing/empty images · `401` missing/invalid token ·
+`413` too many or too large · `415` unsupported format ·
+`429` rate limit · `503` `OPENAI_API_KEY` or Supabase env not set ·
 `502` model/upstream failure.

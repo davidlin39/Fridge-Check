@@ -51,9 +51,9 @@ export const SEED_SCANS: ScanRecord[] = [
 ];
 
 export const SEED_PURCHASES: Purchase[] = [
-  { id: 'pur-1', name: 'Whole Milk', category: 'dairy', purchasedAt: daysAgo(2) },
-  { id: 'pur-2', name: 'Eggs', category: 'dairy', purchasedAt: daysAgo(3) },
-  { id: 'pur-3', name: 'Sourdough Bread', category: 'bakery', purchasedAt: daysAgo(2) },
-  { id: 'pur-4', name: 'Chicken Breast', category: 'meat', purchasedAt: daysAgo(1) },
-  { id: 'pur-5', name: 'Paper Towels', category: 'other', purchasedAt: daysAgo(1) },
+  { id: 'pur-1', name: 'Whole Milk', category: 'dairy', quantity: 1, unit: 'bottle', purchasedAt: daysAgo(2) },
+  { id: 'pur-2', name: 'Eggs', category: 'dairy', quantity: 12, unit: 'count', purchasedAt: daysAgo(3) },
+  { id: 'pur-3', name: 'Sourdough Bread', category: 'bakery', quantity: 1, unit: 'pack', purchasedAt: daysAgo(2) },
+  { id: 'pur-4', name: 'Chicken Breast', category: 'meat', quantity: 1, unit: 'pack', purchasedAt: daysAgo(1) },
+  { id: 'pur-5', name: 'Paper Towels', category: 'other', quantity: 1, unit: 'pack', purchasedAt: daysAgo(1) },
 ];

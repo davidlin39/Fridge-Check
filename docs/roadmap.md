@@ -52,7 +52,21 @@
 - [x] `EXPO_PUBLIC_API_URL` backend config; `EXPO_PUBLIC_MOCK_AI` mock mode
 - [x] Backend pytest suite with mocked model responses
 - [ ] Habit learning: restock suggestions from purchase history
-- [ ] Auth + rate limiting before the backend leaves localhost
+
+## Phase 4 — Supabase auth + cloud persistence (current)
+
+- [x] Email/password auth (sign-up, verification, reset via deep link),
+      persistent sessions + auto refresh, protected navigation,
+      account deletion — `src/app/(auth)/`, `store/AuthContext.tsx`
+- [x] Versioned schema + RLS in `supabase/migrations/`; profile trigger,
+      transactional `record_purchases` RPC, `delete_account` RPC
+- [x] Cloud sync: local cache + debounced replay-diff per collection,
+      empty-start for new accounts, offline banner, one-time legacy import
+- [x] Backend: Supabase Bearer verification + per-user rate limiting on
+      `/api/scan/*` (`/health` stays open)
+- [x] Saved recipes persisted (`saved_recipes`)
+- [ ] Phase 5 personalization (habit scoring, household sharing)
+- [ ] Production hardening (EAS build, SMTP, deploy)
 
 ## Milestone 4 — Polish & release
 

@@ -13,6 +13,7 @@ import Constants from 'expo-constants';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 import type { DetectedItem } from '@/domain/types';
+import { getAccessToken } from '@/lib/supabase';
 import {
   mapBackendDetections,
   mapBackendRecipe,
@@ -52,6 +53,11 @@ async function compressForUpload(uri: string): Promise<{ uri: string; name: stri
 }
 
 async function postImages<T>(path: string, imageUris: string[]): Promise<T> {
+  const token = await getAccessToken();
+  if (!token) {
+    throw new ApiError('You need to be signed in to scan.', 401);
+  }
+
   const form = new FormData();
   for (const uri of imageUris) {
     const prepared = await compressForUpload(uri);
@@ -64,6 +70,7 @@ async function postImages<T>(path: string, imageUris: string[]): Promise<T> {
   try {
     res = await fetch(`${apiBaseUrl()}${path}`, {
       method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
       body: form,
       signal: controller.signal,
     });

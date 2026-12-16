@@ -1,10 +1,16 @@
 /**
- * Central app store: useReducer + context, hydrated from and persisted to
- * AsyncStorage. Action shapes mirror future API operations so the swap to
- * remote persistence stays a store-level change, not a UI rewrite.
+ * Central app store: useReducer + context, hydrated from Supabase with an
+ * AsyncStorage cache for offline/fast startup.
+ *
+ * Persistence model: after remote hydration, every collection is replayed to
+ * Supabase on change (debounced) — upsert everything local, delete remote
+ * rows that disappeared. That keeps merges, edits, and deletes uniformly
+ * covered and self-heals after network failures. Purchases additionally go
+ * through the `record_purchases` RPC so a checkout is transactional and
+ * idempotent server-side.
  */
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
 import React, {
   createContext,
   useContext,
@@ -37,9 +43,9 @@ import {
 import type {
   DetectedItem,
   InventoryItem,
+  Meal,
   Purchase,
   ScanRecord,
-  ShoppingListItem,
 } from '@/domain/types';
 import { detectionsToDrafts } from '@/domain/scan';
 import {
@@ -51,18 +57,31 @@ import {
   toggleListItem,
   type ListDraft,
 } from '@/domain/shoppingList';
+import type { AppState } from '@/lib/app-state';
+import {
+  emptyState,
+  isEmptyState,
+  legacyStateExists,
+  markMigrationDone,
+  readCache,
+  readLegacyState,
+  writeCache,
+} from '@/lib/local-state';
+import {
+  emptyRemoteIds,
+  importLegacyState,
+  loadRemoteState,
+  newBatchId,
+  pushCollection,
+  recordPurchaseBatch,
+  remoteIdsFromState,
+  type RemoteIds,
+} from '@/lib/sync';
+import { useAuth } from '@/store/AuthContext';
 
-let idCounter = 0;
-const genId = () => `id-${Date.now().toString(36)}-${(idCounter++).toString(36)}`;
+const genId = () => Crypto.randomUUID();
 
-const STORAGE_KEY = 'fridgecheck/state/v1';
-
-export interface AppState {
-  inventory: InventoryItem[];
-  shoppingList: ShoppingListItem[];
-  scans: ScanRecord[];
-  purchases: Purchase[];
-}
+export type { AppState } from '@/lib/app-state';
 
 type Action =
   | { type: 'state/hydrate'; state: AppState }
@@ -76,13 +95,15 @@ type Action =
   | { type: 'list/toggle'; id: string }
   | { type: 'list/adjust'; id: string; delta: number }
   | { type: 'list/remove'; id: string }
-  | { type: 'list/clearChecked' }
+  | { type: 'list/clearChecked'; purchases: Purchase[] }
   | {
       type: 'scan/record';
       source: ScanRecord['source'];
       detections: DetectedItem[];
       imageUri?: string;
-    };
+    }
+  | { type: 'recipes/save'; meal: Meal }
+  | { type: 'recipes/remove'; id: string };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -117,31 +138,28 @@ function reducer(state: AppState, action: Action): AppState {
     case 'list/remove':
       return { ...state, shoppingList: removeListItem(state.shoppingList, action.id) };
     case 'list/clearChecked': {
-      const { remaining, checked } = clearChecked(state.shoppingList);
-      // Purchased items move into inventory; purchases are recorded for
-      // future habit predictions.
+      const { remaining } = clearChecked(state.shoppingList);
       let inventory = state.inventory;
-      const purchases: Purchase[] = checked.map((it) => {
+      for (const p of action.purchases) {
         inventory = addInventoryItem(
           inventory,
           {
-            name: it.name,
-            category: it.category,
-            quantity: it.quantity,
-            unit: it.unit,
-            location: defaultLocationFor(it.category),
+            name: p.name,
+            category: p.category,
+            quantity: p.quantity,
+            unit: p.unit,
+            location: defaultLocationFor(p.category),
             staple: false,
           },
           genId,
         );
-        return {
-          id: genId(),
-          name: it.name,
-          category: it.category,
-          purchasedAt: new Date().toISOString(),
-        };
-      });
-      return { ...state, inventory, shoppingList: remaining, purchases: [...state.purchases, ...purchases] };
+      }
+      return {
+        ...state,
+        inventory,
+        shoppingList: remaining,
+        purchases: [...state.purchases, ...action.purchases],
+      };
     }
     case 'scan/record':
       return {
@@ -157,20 +175,35 @@ function reducer(state: AppState, action: Action): AppState {
           ...state.scans,
         ],
       };
+    case 'recipes/save':
+      if (state.savedRecipes.some((m) => m.name.toLowerCase() === action.meal.name.toLowerCase())) {
+        return state;
+      }
+      return { ...state, savedRecipes: [...state.savedRecipes, action.meal] };
+    case 'recipes/remove':
+      return { ...state, savedRecipes: state.savedRecipes.filter((m) => m.id !== action.id) };
     default:
       return state;
   }
 }
 
-const seedState: AppState = {
-  inventory: SEED_INVENTORY,
-  shoppingList: SEED_SHOPPING_LIST,
-  scans: SEED_SCANS,
-  purchases: SEED_PURCHASES,
-};
+/** Seeds for the dev "Reset demo data" tool — remapped to fresh uuids. */
+const seedState = (): AppState => ({
+  inventory: SEED_INVENTORY.map((i) => ({ ...i, id: genId() })),
+  shoppingList: SEED_SHOPPING_LIST.map((i) => ({ ...i, id: genId() })),
+  scans: SEED_SCANS.map((i) => ({ ...i, id: genId() })),
+  purchases: SEED_PURCHASES.map((i) => ({ ...i, id: genId() })),
+  savedRecipes: [],
+});
 
 export interface AppStore {
   state: AppState;
+  /** True when the last cloud push failed (data remains safe locally). */
+  syncError: boolean;
+  /** True while account data is being loaded from the cloud. */
+  cloudLoading: boolean;
+  /** Legacy local data is available to import into this account. */
+  migrationOffer: boolean;
   addItem: (draft: InventoryDraft) => void;
   updateItem: (id: string, patch: Partial<Omit<InventoryItem, 'id'>>) => void;
   removeItem: (id: string) => void;
@@ -188,55 +221,93 @@ export interface AppStore {
     detections: DetectedItem[],
     imageUri?: string,
   ) => void;
+  saveRecipe: (meal: Omit<Meal, 'id'>) => void;
+  removeRecipe: (id: string) => void;
+  /** One-time import of pre-auth local data into this account. */
+  importLegacyData: () => Promise<void>;
+  dismissMigration: () => Promise<void>;
   /** Restores seed data (settings screen). */
   resetData: () => void;
 }
 
 const StoreContext = createContext<AppStore | null>(null);
+const SYNC_DEBOUNCE_MS = 600;
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, seedState);
+  const { userId } = useAuth();
+  const [state, dispatch] = useReducer(reducer, undefined, emptyState);
   const [ready, setReady] = useState(false);
-  const hydrated = useRef(false);
-
-  // Hydrate once from AsyncStorage; fall back to seed data.
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [syncError, setSyncError] = useState(false);
+  const [migrationOffer, setMigrationOffer] = useState(false);
+  const synced = useRef(false); // true once remote state has been loaded
+  const remoteIds = useRef<RemoteIds>(emptyRemoteIds());
+  const stateRef = useRef(state);
   useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  // ── Hydrate: local cache first (fast paint), then authoritative remote ──
+  useEffect(() => {
+    if (!userId) {
+      // Wipe any previous account's state so nothing leaks across sessions.
+      Promise.resolve().then(() =>
+        dispatch({ type: 'state/hydrate', state: emptyState() }),
+      );
+      return;
+    }
     let cancelled = false;
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => {
-        if (cancelled || !raw) return;
-        const parsed = JSON.parse(raw) as Partial<AppState>;
-        dispatch({
-          type: 'state/hydrate',
-          state: {
-            inventory: parsed.inventory ?? [],
-            shoppingList: parsed.shoppingList ?? [],
-            scans: parsed.scans ?? [],
-            purchases: parsed.purchases ?? [],
-          },
-        });
-      })
-      .catch(() => {})
-      .finally(() => {
+    synced.current = false;
+    remoteIds.current = emptyRemoteIds();
+
+    (async () => {
+      const cached = await readCache(userId);
+      if (!cancelled && !isEmptyState(cached)) {
+        dispatch({ type: 'state/hydrate', state: cached });
+      }
+      setCloudLoading(true);
+      try {
+        const remote = await loadRemoteState();
+        if (cancelled) return;
+        dispatch({ type: 'state/hydrate', state: remote });
+        remoteIds.current = remoteIdsFromState(remote);
+        synced.current = true;
+        setSyncError(false);
+      } catch {
+        // Offline or API down — keep the cache; pushes retry on next change.
+        if (!cancelled) setSyncError(true);
+      } finally {
         if (!cancelled) {
-          hydrated.current = true;
+          setCloudLoading(false);
           setReady(true);
         }
-      });
+      }
+      if (!cancelled && (await legacyStateExists())) setMigrationOffer(true);
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [userId]);
 
-  // Persist on every change after hydration.
+  // Cache every state change for the signed-in account.
   useEffect(() => {
-    if (!hydrated.current) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(state)).catch(() => {});
-  }, [state]);
+    if (!userId || !synced.current) return;
+    writeCache(userId, state);
+  }, [state, userId]);
+
+  // Debounced replay-diff sync, one effect per collection.
+  useCollectionSync(userId, synced, remoteIds, 'inventory', state.inventory, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'list', state.shoppingList, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'scans', state.scans, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'recipes', state.savedRecipes, setSyncError);
 
   const store = useMemo<AppStore>(
     () => ({
       state,
+      syncError,
+      cloudLoading,
+      migrationOffer,
       addItem: (draft) => dispatch({ type: 'inventory/add', draft }),
       updateItem: (id, patch) => dispatch({ type: 'inventory/update', id, patch }),
       removeItem: (id) => dispatch({ type: 'inventory/remove', id }),
@@ -246,21 +317,124 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleChecked: (id) => dispatch({ type: 'list/toggle', id }),
       adjustListQuantity: (id, delta) => dispatch({ type: 'list/adjust', id, delta }),
       removeListItem: (id) => dispatch({ type: 'list/remove', id }),
-      clearPurchased: () => dispatch({ type: 'list/clearChecked' }),
+      clearPurchased: () => {
+        const checked = state.shoppingList.filter((i) => i.checked);
+        if (!checked.length || !userId) return;
+        const batchId = newBatchId();
+        const purchases: Purchase[] = checked.map((it) => ({
+          id: genId(),
+          name: it.name,
+          category: it.category,
+          quantity: it.quantity,
+          unit: it.unit,
+          batchId,
+          purchasedAt: new Date().toISOString(),
+        }));
+        dispatch({ type: 'list/clearChecked', purchases });
+        // Transactional + idempotent server-side; the replay effects reconcile
+        // inventory/list afterwards regardless of outcome.
+        recordPurchaseBatch(
+          batchId,
+          purchases.map((p) => ({
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            quantity: p.quantity,
+            unit: p.unit,
+            location: defaultLocationFor(p.category),
+          })),
+          checked.map((i) => i.id),
+        )
+          .then(() => {
+            for (const p of purchases) remoteIds.current.purchases.add(p.id);
+            setSyncError(false);
+          })
+          .catch(async () => {
+            // Fallback: insert the purchase rows directly (still deduped by the
+            // batch_id unique index); inventory/list reconcile via replay.
+            await pushCollection(
+              userId,
+              'purchases',
+              [...stateRef.current.purchases],
+              remoteIds.current,
+            );
+            setSyncError(true);
+          });
+      },
       confirmDetections: (source, detections, imageUri) => {
         dispatch({ type: 'scan/record', source, detections, imageUri });
         dispatch({ type: 'inventory/addMany', drafts: detectionsToDrafts(detections) });
       },
-      resetData: () => dispatch({ type: 'state/hydrate', state: seedState }),
+      saveRecipe: (meal) =>
+        dispatch({ type: 'recipes/save', meal: { ...meal, id: genId() } }),
+      removeRecipe: (id) => dispatch({ type: 'recipes/remove', id }),
+      importLegacyData: async () => {
+        if (!userId) return;
+        const legacy = await readLegacyState();
+        const migrated = await importLegacyState(userId, legacy ?? {});
+        // Merge migrated rows into current state, deduped by name+location.
+        let inventory = stateRef.current.inventory;
+        for (const it of migrated.inventory) {
+          inventory = addInventoryItem(inventory, it, genId);
+        }
+        const next: AppState = {
+          ...stateRef.current,
+          inventory,
+          shoppingList: mergeAllIntoList(
+            stateRef.current.shoppingList,
+            migrated.shoppingList,
+            genId,
+          ).list,
+          scans: [...migrated.scans, ...stateRef.current.scans],
+          purchases: [...stateRef.current.purchases, ...migrated.purchases],
+        };
+        for (const it of migrated.inventory) remoteIds.current.inventory.add(it.id);
+        for (const it of migrated.shoppingList) remoteIds.current.list.add(it.id);
+        for (const s of migrated.scans) remoteIds.current.scans.add(s.id);
+        for (const p of migrated.purchases) remoteIds.current.purchases.add(p.id);
+        dispatch({ type: 'state/hydrate', state: next });
+        await markMigrationDone();
+        setMigrationOffer(false);
+      },
+      dismissMigration: async () => {
+        await markMigrationDone();
+        setMigrationOffer(false);
+      },
+      resetData: () => dispatch({ type: 'state/hydrate', state: seedState() }),
     }),
-    [state],
+    [state, userId, syncError, cloudLoading, migrationOffer],
   );
+
+  // With no signed-in user the store is inert (auth screens don't consume
+  // it); a real user always goes through remote hydration before use.
+  const isReady = userId == null || ready;
 
   return (
     <StoreContext.Provider value={store}>
-      {ready ? children : <LoadingView />}
+      {isReady ? children : <LoadingView />}
     </StoreContext.Provider>
   );
+}
+
+/** Debounces a collection and pushes it to Supabase on change. */
+function useCollectionSync(
+  userId: string | null,
+  synced: React.MutableRefObject<boolean>,
+  remoteIds: React.MutableRefObject<RemoteIds>,
+  collection: 'inventory' | 'list' | 'scans' | 'recipes',
+  items: { id: string }[],
+  setSyncError: (v: boolean) => void,
+) {
+  useEffect(() => {
+    if (!userId || !synced.current) return;
+    const timer = setTimeout(() => {
+      pushCollection(userId, collection, items, remoteIds.current).then((ok) => {
+        if (!ok) setSyncError(true);
+        else setSyncError(false);
+      });
+    }, SYNC_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [items, userId, synced, remoteIds, collection, setSyncError]);
 }
 
 function LoadingView() {

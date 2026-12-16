@@ -8,7 +8,6 @@ import { Screen } from '@/components/screen';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { mealImage } from '@/data/food-images';
-import { USER_NAME } from '@/data/mock';
 import {
   expiringSoon,
   restockSuggestions,
@@ -19,6 +18,7 @@ import { UNIT_LABELS } from '@/domain/categories';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
+import { useAuth } from '@/store/AuthContext';
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -49,7 +49,17 @@ function expiryTone(daysLeft: number): BadgeTone {
 
 export default function HomeScreen() {
   const theme = useTheme();
-  const { state, addListItem } = useAppStore();
+  const {
+    state,
+    addListItem,
+    syncError,
+    migrationOffer,
+    importLegacyData,
+    dismissMigration,
+  } = useAppStore();
+  const { displayName } = useAuth();
+  const userName = displayName ?? 'there';
+  const [importing, setImporting] = useState(false);
 
   const lowCount = state.inventory.filter((it) => stockStatus(it) === 'low').length;
   const expiring = expiringSoon(state.inventory, 4).slice(0, 3);
@@ -75,17 +85,69 @@ export default function HomeScreen() {
               accessibilityLabel="Profile and settings"
               onPress={() => router.push('/settings')}
               style={[styles.avatarBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              <Text style={styles.avatarText}>{USER_NAME[0]}</Text>
+              <Text style={styles.avatarText}>{userName[0]?.toUpperCase()}</Text>
             </Pressable>
           </View>
           <Text style={[styles.greeting, { color: theme.text }]}>
-            {greeting()}, {USER_NAME}
+            {greeting()}, {userName}
           </Text>
           <Text style={[styles.subGreeting, { color: theme.textSecondary }]}>
             Here&apos;s what your kitchen looks like today.
           </Text>
         </View>
       }>
+      {syncError && (
+        <Card style={styles.syncCard}>
+          <Ionicons name="cloud-offline-outline" size={18} color={Brand.amber} />
+          <Text style={styles.syncText}>
+            Offline — changes are saved locally and will sync when you&apos;re back.
+          </Text>
+        </Card>
+      )}
+
+      {migrationOffer && (
+        <Card style={styles.migrateCard}>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>
+              Import your saved items
+            </Text>
+            <Badge label="One-time" tone="green" />
+          </View>
+          <Text style={[styles.migrateText, { color: theme.textSecondary }]}>
+            We found inventory and list data saved on this device. Import it
+            into your account?
+          </Text>
+          <View style={styles.migrateActions}>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.migratePrimary}
+              disabled={importing}
+              onPress={() =>
+                void (async () => {
+                  setImporting(true);
+                  try {
+                    await importLegacyData();
+                  } catch {
+                    // surfaced via syncError banner
+                  } finally {
+                    setImporting(false);
+                  }
+                })()
+              }>
+              <Text style={styles.migratePrimaryText}>
+                {importing ? 'Importing…' : 'Import'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.migrateSecondary}
+              onPress={() => void dismissMigration()}>
+              <Text style={styles.migrateSecondaryText}>Not now</Text>
+            </Pressable>
+          </View>
+        </Card>
+      )}
+
       <View style={styles.statsRow}>
         <StatCard label="In stock" value={state.inventory.length} icon="cube-outline" />
         <StatCard label="Running low" value={lowCount} icon="alert-circle-outline" accent={Brand.amber} />
@@ -494,6 +556,50 @@ const styles = StyleSheet.create({
   moreText: {
     fontSize: 13,
     marginTop: Spacing.one,
+  },
+  syncCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    backgroundColor: Brand.amberSoft,
+  },
+  syncText: {
+    flex: 1,
+    color: Brand.amber,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  migrateCard: {
+    borderWidth: 1,
+    borderColor: Brand.green300,
+  },
+  migrateText: {
+    fontSize: 14,
+    marginBottom: Spacing.two,
+  },
+  migrateActions: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  migratePrimary: {
+    backgroundColor: Brand.green900,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  migratePrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  migrateSecondary: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  migrateSecondaryText: {
+    color: Brand.green700,
+    fontSize: 14,
+    fontWeight: '600',
   },
   lastScanCard: {
     flexDirection: 'row',

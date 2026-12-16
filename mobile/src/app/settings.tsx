@@ -5,23 +5,63 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState } from 'react';
 
 import { Card } from '@/components/ui/card';
-import { USER_NAME } from '@/data/mock';
 import { Brand, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
+import { useAuth } from '@/store/AuthContext';
 
 export default function SettingsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { state, resetData } = useAppStore();
+  const { email, displayName, signOut, deleteAccount } = useAuth();
   const [reminders, setReminders] = useState(true);
   const [weeklyDigest, setWeeklyDigest] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const name = displayName ?? 'Your account';
 
   const confirmReset = () =>
     Alert.alert('Reset demo data', 'This restores the sample inventory and list.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Reset', style: 'destructive', onPress: resetData },
     ]);
+
+  const confirmSignOut = () =>
+    Alert.alert('Sign out', 'Your data stays safe in the cloud.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign out',
+        onPress: () => void signOut().catch(() => {}),
+      },
+    ]);
+
+  const confirmDelete = () =>
+    Alert.alert(
+      'Delete account',
+      'This permanently deletes your account and all cloud data. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () =>
+            void (async () => {
+              setBusy(true);
+              try {
+                await deleteAccount();
+              } catch (err) {
+                Alert.alert(
+                  'Could not delete account',
+                  err instanceof Error ? err.message : 'Please try again.',
+                );
+              } finally {
+                setBusy(false);
+              }
+            })(),
+        },
+      ],
+    );
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top + Spacing.two }]}>
@@ -43,12 +83,12 @@ export default function SettingsScreen() {
         showsVerticalScrollIndicator={false}>
         <Card style={styles.profileCard}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{USER_NAME[0]}</Text>
+            <Text style={styles.avatarText}>{name[0]?.toUpperCase()}</Text>
           </View>
           <View style={styles.profileText}>
-            <Text style={[styles.profileName, { color: theme.text }]}>{USER_NAME}</Text>
+            <Text style={[styles.profileName, { color: theme.text }]}>{name}</Text>
             <Text style={[styles.profileMeta, { color: theme.textSecondary }]}>
-              {state.inventory.length} items tracked · {state.scans.length} scans
+              {email ?? 'Signed in'} · {state.inventory.length} items
             </Text>
           </View>
         </Card>
@@ -89,6 +129,37 @@ export default function SettingsScreen() {
           </Pressable>
         </Card>
 
+        <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>ACCOUNT</Text>
+        <Card style={styles.group}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={confirmSignOut}
+            style={styles.row}
+            disabled={busy}>
+            <Ionicons name="log-out-outline" size={20} color={Brand.green700} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>Sign out</Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                {email}
+              </Text>
+            </View>
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <Pressable
+            accessibilityRole="button"
+            onPress={confirmDelete}
+            style={styles.row}
+            disabled={busy}>
+            <Ionicons name="trash-outline" size={20} color={Brand.red} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: Brand.red }]}>Delete account</Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                Permanently remove your account and data
+              </Text>
+            </View>
+          </Pressable>
+        </Card>
+
         <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>ABOUT</Text>
         <Card style={styles.group}>
           <View style={styles.row}>
@@ -96,7 +167,7 @@ export default function SettingsScreen() {
             <View style={styles.rowText}>
               <Text style={[styles.rowTitle, { color: theme.text }]}>Fridge Check</Text>
               <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
-                Phase 2 · recognition results are simulated
+                Phase 4 · cloud sync via Supabase
               </Text>
             </View>
           </View>

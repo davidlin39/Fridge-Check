@@ -105,11 +105,17 @@ export interface Meal {
   servings: number;
   prepMinutes: number;
   ingredients: MealIngredient[];
+  /** Extracted cooking steps, when a recipe scan provided them. */
+  instructions?: string[];
 }
 
 export interface Purchase {
   id: string;
   name: string;
   category: Category;
+  quantity: number;
+  unit: Unit;
+  /** Groups purchases made in one checkout — the idempotency key for sync. */
+  batchId?: string;
   purchasedAt: string;
 }

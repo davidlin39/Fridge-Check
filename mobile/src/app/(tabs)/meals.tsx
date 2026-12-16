@@ -47,7 +47,7 @@ const DISH_SUGGESTIONS = [
 
 export default function MealsScreen() {
   const theme = useTheme();
-  const { state, addListItems } = useAppStore();
+  const { state, addListItems, saveRecipe, removeRecipe } = useAppStore();
   const params = useLocalSearchParams<{ dish?: string }>();
 
   const [dish, setDish] = useState('');
@@ -128,6 +128,9 @@ export default function MealsScreen() {
   const missing = missingCount(rows);
   const covered = rows.length - missing;
   const suggestions = useMemo(() => suggestMeals(state.inventory, 4), [state.inventory]);
+  const isSaved = Boolean(
+    meal && state.savedRecipes.some((m) => m.name.toLowerCase() === meal.name.toLowerCase()),
+  );
 
   const addMissing = () => {
     if (!scaled) return;
@@ -234,6 +237,44 @@ export default function MealsScreen() {
               <RecipeCard meal={item.meal} coverage={item.coverage} onPress={() => cook(item.meal.name)} />
             )}
           />
+
+          {state.savedRecipes.length > 0 && (
+            <>
+              <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+                SAVED RECIPES
+              </Text>
+              <Card>
+                {state.savedRecipes.map((m, i) => (
+                  <View
+                    key={m.id}
+                    style={[
+                      styles.savedRow,
+                      i > 0 && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: theme.border,
+                      },
+                    ]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      style={styles.savedBody}
+                      onPress={() => cook(m.name)}>
+                      <Text style={[styles.itemName, { color: theme.text }]}>{m.name}</Text>
+                      <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
+                        {m.ingredients.length} ingredients · {m.servings} servings
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${m.name}`}
+                      hitSlop={8}
+                      onPress={() => removeRecipe(m.id)}>
+                      <Ionicons name="close" size={18} color={theme.textSecondary} />
+                    </Pressable>
+                  </View>
+                ))}
+              </Card>
+            </>
+          )}
         </>
       ) : (
         <Card style={styles.planCard}>
@@ -318,6 +359,23 @@ export default function MealsScreen() {
                 onPress={() => {
                   setMeal(null);
                   setDish('');
+                }}
+              />
+              <Button
+                title={isSaved ? 'Saved' : 'Save'}
+                variant="outline"
+                compact
+                icon={isSaved ? 'bookmark' : 'bookmark-outline'}
+                disabled={isSaved}
+                onPress={() => {
+                  if (!meal) return;
+                  saveRecipe({
+                    name: meal.name,
+                    servings: meal.servings,
+                    prepMinutes: meal.prepMinutes,
+                    ingredients: meal.ingredients,
+                    instructions,
+                  });
                 }}
               />
               <Button
@@ -605,8 +663,19 @@ const styles = StyleSheet.create({
   },
   planActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: Spacing.two,
     marginTop: Spacing.two,
+  },
+  savedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+  },
+  savedBody: {
+    flex: 1,
+    gap: 2,
   },
 });
