@@ -9,11 +9,14 @@ import type {
   Category,
   DietaryPrefs,
   IngredientPreference,
+  InventoryEvent,
   InventoryItem,
   Meal,
   MealConsumption,
   MealPlan,
   MealPlanEntry,
+  PredictionPrefs,
+  PredictionSnapshot,
   Purchase,
   ScanRecord,
   ShoppingListItem,
@@ -204,6 +207,75 @@ export const dietaryFromRow = (r: Record<string, unknown>): DietaryPrefs => ({
   maxMinutes: (r.max_minutes as number | null) ?? undefined,
 });
 
+export const eventToRow = (userId: string, e: InventoryEvent) => ({
+  id: e.id,
+  user_id: userId,
+  normalized_name: e.key,
+  display_name: e.name,
+  kind: e.kind,
+  quantity: e.quantity ?? null,
+  unit: e.unit ?? null,
+  source_id: e.sourceId ?? '',
+  occurred_at: e.at,
+});
+
+export const eventFromRow = (r: Record<string, unknown>): InventoryEvent => ({
+  id: r.id as string,
+  key: r.normalized_name as string,
+  name: r.display_name as string,
+  kind: r.kind as InventoryEvent['kind'],
+  quantity: (r.quantity as number | null) ?? undefined,
+  unit: (r.unit as Unit | null) ?? undefined,
+  sourceId: (r.source_id as string | null) || undefined,
+  at: r.occurred_at as string,
+});
+
+export const predPrefsToRow = (userId: string, p: PredictionPrefs) => ({
+  user_id: userId,
+  shopping_days: p.shoppingDays,
+  coverage_days: p.coverageDays,
+  reminder_days: p.reminderDays,
+  safety_days: p.safetyDays,
+  auto_suggest: p.autoSuggest,
+  notifications_enabled: p.notificationsEnabled,
+});
+
+export const predPrefsFromRow = (r: Record<string, unknown>): PredictionPrefs => ({
+  shoppingDays: ((r.shopping_days as number[] | null) ?? [6]).filter(
+    (d) => d >= 0 && d <= 6,
+  ),
+  coverageDays: (r.coverage_days as number | null) ?? 7,
+  reminderDays: (r.reminder_days as number | null) ?? 3,
+  safetyDays: (r.safety_days as number | null) ?? 0,
+  autoSuggest: (r.auto_suggest as boolean | null) ?? true,
+  notificationsEnabled: (r.notifications_enabled as boolean | null) ?? false,
+});
+
+export const snapshotToRow = (userId: string, s: PredictionSnapshot) => ({
+  id: s.id,
+  user_id: userId,
+  normalized_name: s.key,
+  display_name: s.name,
+  predicted_at: s.predictedAt,
+  predicted_depletion_at: s.predictedDepletionAt ?? null,
+  daily_rate: s.dailyRate ?? null,
+  unit: s.unit,
+  resolved_at: s.resolvedAt ?? null,
+  outcome: s.outcome ?? null,
+});
+
+export const snapshotFromRow = (r: Record<string, unknown>): PredictionSnapshot => ({
+  id: r.id as string,
+  key: r.normalized_name as string,
+  name: r.display_name as string,
+  predictedAt: r.predicted_at as string,
+  predictedDepletionAt: (r.predicted_depletion_at as string | null) ?? null,
+  dailyRate: (r.daily_rate as number | null) ?? null,
+  unit: r.unit as Unit,
+  resolvedAt: (r.resolved_at as string | null) ?? undefined,
+  outcome: (r.outcome as PredictionSnapshot['outcome'] | null) ?? undefined,
+});
+
 /** The set of row ids believed to exist remotely, per collection. */
 export interface RemoteIds {
   inventory: Set<string>;
@@ -214,6 +286,8 @@ export interface RemoteIds {
   prefs: Set<string>;
   plans: Set<string>;
   consumptions: Set<string>;
+  events: Set<string>;
+  snapshots: Set<string>;
 }
 
 export const emptyRemoteIds = (): RemoteIds => ({
@@ -225,6 +299,8 @@ export const emptyRemoteIds = (): RemoteIds => ({
   prefs: new Set(),
   plans: new Set(),
   consumptions: new Set(),
+  events: new Set(),
+  snapshots: new Set(),
 });
 
 export function remoteIdsFromState(state: AppState): RemoteIds {
@@ -237,6 +313,8 @@ export function remoteIdsFromState(state: AppState): RemoteIds {
     prefs: new Set(state.preferences.map((i) => i.id)),
     plans: new Set(state.mealPlans.map((i) => i.id)),
     consumptions: new Set(state.consumptions.map((i) => i.id)),
+    events: new Set((state.inventoryEvents ?? []).map((i) => i.id)),
+    snapshots: new Set((state.predictionSnapshots ?? []).map((i) => i.id)),
   };
 }
 
@@ -274,5 +352,15 @@ export function remapLegacy(
     mealPlans: [],
     consumptions: [],
     dietary: { tags: [] },
+    inventoryEvents: [],
+    predictionPrefs: {
+      shoppingDays: [6],
+      coverageDays: 7,
+      reminderDays: 3,
+      safetyDays: 0,
+      autoSuggest: true,
+      notificationsEnabled: false,
+    },
+    predictionSnapshots: [],
   };
 }

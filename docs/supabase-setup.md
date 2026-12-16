@@ -26,7 +26,13 @@ name, RLS, `updated_at` trigger).
 `supabase/migrations/0003_meal_planning.sql` adds `meal_plans`,
 `meal_consumption_history`, `dietary_preferences`, the
 `shopping_list_items.contributions` column, and the transactional
-`cook_meal` RPC. Apply all three — each is idempotent and can be re-run
+`cook_meal` RPC.
+
+`supabase/migrations/0004_predictions.sql` adds `inventory_events`
+(typed consumption tracking with a dedupe index on
+`user_id + kind + source_id + name`), `prediction_preferences` (one row
+per user), and `prediction_history` (prediction snapshots for accuracy
+evaluation). Apply all four — each is idempotent and can be re-run
 safely.
 
 **Option A — SQL editor** (no CLI needed): Dashboard → **SQL Editor** →

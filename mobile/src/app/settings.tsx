@@ -6,20 +6,47 @@ import { useState } from 'react';
 
 import { Card } from '@/components/ui/card';
 import { Brand, Spacing } from '@/constants/theme';
+import {
+  cancelAllNotifications,
+  requestNotificationPermission,
+} from '@/lib/notifications';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
 import { useAuth } from '@/store/AuthContext';
 
+const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
 export default function SettingsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { state, resetData } = useAppStore();
+  const { state, resetData, setPredictionPrefs } = useAppStore();
   const { email, displayName, signOut, deleteAccount } = useAuth();
   const [reminders, setReminders] = useState(true);
   const [weeklyDigest, setWeeklyDigest] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const name = displayName ?? 'Your account';
+  const predPrefs = state.predictionPrefs;
+  const setPred = (patch: Partial<typeof predPrefs>) =>
+    setPredictionPrefs({ ...predPrefs, ...patch });
+
+  const toggleNotifications = async (on: boolean) => {
+    if (!on) {
+      setPred({ notificationsEnabled: false });
+      await cancelAllNotifications();
+      return;
+    }
+    // Permission is requested only here — at the moment the user opts in.
+    const granted = await requestNotificationPermission();
+    if (granted) {
+      setPred({ notificationsEnabled: true });
+    } else {
+      Alert.alert(
+        'Notifications unavailable',
+        'Permission was not granted. Predictions still work — you can re-enable this later in system settings.',
+      );
+    }
+  };
 
   const confirmReset = () =>
     Alert.alert('Reset demo data', 'This restores the sample inventory and list.', [
@@ -127,6 +154,102 @@ export default function SettingsScreen() {
             </View>
             <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
           </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/insights')}
+            style={styles.row}>
+            <Ionicons name="analytics-outline" size={20} color={Brand.green700} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>Insights</Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                Consumption trends, cadence, and shortages
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+          </Pressable>
+        </Card>
+
+        <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>PREDICTIONS</Text>
+        <Card style={styles.group}>
+          <View style={styles.row}>
+            <Ionicons name="cart-outline" size={20} color={Brand.green700} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>Shopping days</Text>
+              <View style={styles.dayChips}>
+                {WEEKDAYS.map((d, i) => {
+                  const active = predPrefs.shoppingDays.includes(i);
+                  return (
+                    <Pressable
+                      key={i}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Shop on ${['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][i]}`}
+                      style={[styles.dayChip, active && styles.dayChipActive]}
+                      onPress={() =>
+                        setPred({
+                          shoppingDays: active
+                            ? predPrefs.shoppingDays.filter((x) => x !== i)
+                            : [...predPrefs.shoppingDays, i].sort(),
+                        })
+                      }>
+                      <Text style={[styles.dayChipText, active && styles.dayChipTextActive]}>
+                        {d}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <StepperRow
+            icon="calendar-outline"
+            title="Coverage"
+            subtitle="Days of groceries to buy for"
+            value={predPrefs.coverageDays}
+            min={1}
+            max={30}
+            suffix="d"
+            onChange={(v) => setPred({ coverageDays: v })}
+          />
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <StepperRow
+            icon="timer-outline"
+            title="Remind me when"
+            subtitle="Predicted days of supply remaining"
+            value={predPrefs.reminderDays}
+            min={1}
+            max={14}
+            suffix="d"
+            onChange={(v) => setPred({ reminderDays: v })}
+          />
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <StepperRow
+            icon="shield-checkmark-outline"
+            title="Safety stock"
+            subtitle="Extra days of buffer on top"
+            value={predPrefs.safetyDays}
+            min={0}
+            max={14}
+            suffix="d"
+            onChange={(v) => setPred({ safetyDays: v })}
+          />
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <ToggleRow
+            icon="bulb-outline"
+            title="Proactive suggestions"
+            subtitle="Show 'Running low soon' on Home"
+            value={predPrefs.autoSuggest}
+            onChange={(v) => setPred({ autoSuggest: v })}
+          />
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <ToggleRow
+            icon="notifications-outline"
+            title="Shortage reminders"
+            subtitle="Local notifications — opt-in, cancellable anytime"
+            value={predPrefs.notificationsEnabled}
+            onChange={(v) => void toggleNotifications(v)}
+          />
         </Card>
 
         <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>DATA</Text>
@@ -190,6 +313,67 @@ export default function SettingsScreen() {
           </View>
         </Card>
       </ScrollView>
+    </View>
+  );
+}
+
+function StepperRow({
+  icon,
+  title,
+  subtitle,
+  value,
+  min,
+  max,
+  suffix,
+  onChange,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  subtitle: string;
+  value: number;
+  min: number;
+  max: number;
+  suffix: string;
+  onChange: (v: number) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.row}>
+      <Ionicons name={icon} size={20} color={Brand.green700} />
+      <View style={styles.rowText}>
+        <Text style={[styles.rowTitle, { color: theme.text }]}>{title}</Text>
+        <Text style={[styles.rowSub, { color: theme.textSecondary }]}>{subtitle}</Text>
+      </View>
+      <View style={styles.stepper}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Decrease ${title}`}
+          style={styles.stepBtn}
+          disabled={value <= min}
+          onPress={() => onChange(Math.max(min, value - 1))}>
+          <Ionicons
+            name="remove"
+            size={16}
+            color={value <= min ? theme.textSecondary : Brand.green900}
+          />
+        </Pressable>
+        <Text style={[styles.stepValue, { color: theme.text }]}>
+          {value}
+          {suffix}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Increase ${title}`}
+          style={styles.stepBtn}
+          disabled={value >= max}
+          onPress={() => onChange(Math.min(max, value + 1))}>
+          <Ionicons
+            name="add"
+            size={16}
+            color={value >= max ? theme.textSecondary : Brand.green900}
+          />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -314,5 +498,40 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     marginLeft: 46,
+  },
+  dayChips: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: Spacing.two,
+  },
+  dayChip: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Brand.green100,
+  },
+  dayChipActive: { backgroundColor: Brand.green900 },
+  dayChipText: { color: Brand.green900, fontSize: 13, fontWeight: '700' },
+  dayChipTextActive: { color: '#FFFFFF' },
+  stepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  stepBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Brand.green100,
+  },
+  stepValue: {
+    minWidth: 34,
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

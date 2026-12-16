@@ -17,12 +17,16 @@ import {
   dietaryFromRow,
   dietaryToRow,
   emptyRemoteIds,
+  eventFromRow,
+  eventToRow,
   invFromRow,
   invToRow,
   listFromRow,
   listToRow,
   planFromRow,
   planToRow,
+  predPrefsFromRow,
+  predPrefsToRow,
   prefFromRow,
   prefToRow,
   purchaseFromRow,
@@ -33,9 +37,12 @@ import {
   remoteIdsFromState,
   scanFromRow,
   scanToRow,
+  snapshotFromRow,
+  snapshotToRow,
   type RemoteIds,
 } from '@/lib/row-map';
-import type { DietaryPrefs } from '@/domain/types';
+import { DEFAULT_PREDICTION_PREFS } from '@/domain/predictions';
+import type { DietaryPrefs, PredictionPrefs } from '@/domain/types';
 import { supabase } from '@/lib/supabase';
 
 export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
@@ -44,7 +51,7 @@ export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
 
 /** Fetches the full account state. Throws on network failure. */
 export async function loadRemoteState(): Promise<AppState> {
-  const [inv, list, scans, purchases, recipes, prefs, plans, cooks, dietary] =
+  const [inv, list, scans, purchases, recipes, prefs, plans, cooks, dietary, events, predPrefs, snaps] =
     await Promise.all([
       supabase.from('inventory_items').select('*').order('added_at'),
       supabase.from('shopping_list_items').select('*').order('added_at'),
@@ -55,10 +62,14 @@ export async function loadRemoteState(): Promise<AppState> {
       supabase.from('meal_plans').select('*').order('week_start'),
       supabase.from('meal_consumption_history').select('*').order('cooked_at'),
       supabase.from('dietary_preferences').select('*').maybeSingle(),
+      supabase.from('inventory_events').select('*').order('occurred_at'),
+      supabase.from('prediction_preferences').select('*').maybeSingle(),
+      supabase.from('prediction_history').select('*').order('predicted_at'),
     ]);
   const err =
     inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ??
-    prefs.error ?? plans.error ?? cooks.error ?? dietary.error;
+    prefs.error ?? plans.error ?? cooks.error ?? dietary.error ?? events.error ??
+    predPrefs.error ?? snaps.error;
   if (err) throw new Error(err.message);
   return {
     inventory: (inv.data ?? []).map(invFromRow),
@@ -70,6 +81,9 @@ export async function loadRemoteState(): Promise<AppState> {
     mealPlans: (plans.data ?? []).map(planFromRow),
     consumptions: (cooks.data ?? []).map(consumptionFromRow),
     dietary: dietary.data ? dietaryFromRow(dietary.data) : { tags: [] },
+    inventoryEvents: (events.data ?? []).map(eventFromRow),
+    predictionPrefs: predPrefs.data ? predPrefsFromRow(predPrefs.data) : DEFAULT_PREDICTION_PREFS,
+    predictionSnapshots: (snaps.data ?? []).map(snapshotFromRow),
   };
 }
 
@@ -83,7 +97,9 @@ export type TableName =
   | 'recipes'
   | 'prefs'
   | 'plans'
-  | 'consumptions';
+  | 'consumptions'
+  | 'events'
+  | 'snapshots';
 
 interface TableSpec {
   table: string;
@@ -103,6 +119,19 @@ const TABLES: Record<TableName, TableSpec> = {
   consumptions: {
     table: 'meal_consumption_history',
     toRow: consumptionToRow as TableSpec['toRow'],
+    appendOnly: true,
+  },
+  events: {
+    table: 'inventory_events',
+    toRow: eventToRow as TableSpec['toRow'],
+    appendOnly: true,
+  },
+  // Snapshots do update in place (resolved_at/outcome) — but rows are never
+  // deleted, so treating the table as append-only is still correct: the
+  // upsert covers resolutions and nothing is ever pruned.
+  snapshots: {
+    table: 'prediction_history',
+    toRow: snapshotToRow as TableSpec['toRow'],
     appendOnly: true,
   },
 };
@@ -211,6 +240,21 @@ export async function pushDietary(userId: string, prefs: DietaryPrefs): Promise<
     .upsert(dietaryToRow(userId, prefs), { onConflict: 'user_id' });
   if (error) {
     console.warn('sync dietary failed:', error.message);
+    return false;
+  }
+  return true;
+}
+
+/** Upserts the single prediction-preferences row for the user. */
+export async function pushPredictionPrefs(
+  userId: string,
+  prefs: PredictionPrefs,
+): Promise<boolean> {
+  const { error } = await supabase
+    .from('prediction_preferences')
+    .upsert(predPrefsToRow(userId, prefs), { onConflict: 'user_id' });
+  if (error) {
+    console.warn('sync prediction prefs failed:', error.message);
     return false;
   }
   return true;

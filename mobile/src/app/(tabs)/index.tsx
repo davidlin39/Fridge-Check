@@ -14,7 +14,8 @@ import {
   restockSuggestions,
   stockStatus,
 } from '@/domain/inventory';
-import { restockRecommendations } from '@/domain/personalization';
+import { normalizeIngredient, restockRecommendations } from '@/domain/personalization';
+import { runningLowSoon } from '@/domain/predictions';
 import { suggestMeals } from '@/domain/meals';
 import { UNIT_LABELS } from '@/domain/categories';
 import { Brand, Radius, Spacing } from '@/constants/theme';
@@ -53,6 +54,7 @@ export default function HomeScreen() {
   const theme = useTheme();
   const {
     state,
+    predictions,
     addListItem,
     syncError,
     migrationOffer,
@@ -86,6 +88,25 @@ export default function HomeScreen() {
     [state],
   );
   const confirmed = essentials.filter((r) => !r.requiresConfirmation);
+
+  // "Running low soon" — forecast-driven; deduped against essentials,
+  // list rows, and disabled/dismissed prefs so cards never duplicate.
+  const soon = useMemo(() => {
+    if (!state.predictionPrefs.autoSuggest) return [];
+    const suppress = new Set<string>(essentials.map((r) => r.key));
+    for (const it of listOpen) suppress.add(normalizeIngredient(it.name));
+    for (const p of state.preferences) {
+      if (
+        p.preference === 'never' ||
+        (p.dismissedUntil && new Date(p.dismissedUntil) > new Date())
+      ) {
+        suppress.add(p.normalizedName);
+      }
+    }
+    return runningLowSoon(predictions, state.predictionPrefs, suppress).slice(0, 5);
+    // essentials + listOpen derived from the same state — fine to track via state
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [predictions, state.predictionPrefs, state.preferences]);
 
   const addEssential = (r: (typeof essentials)[number]) =>
     addListItem({
@@ -256,6 +277,69 @@ export default function HomeScreen() {
                 accessibilityLabel={`Dismiss ${r.name}`}
                 hitSlop={8}
                 onPress={() => dismissRecommendation(r.name)}>
+                <Ionicons name="close" size={16} color={theme.textSecondary} />
+              </Pressable>
+            </View>
+          ))}
+        </Card>
+      )}
+
+      {soon.length > 0 && (
+        <Card>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>
+              Running low soon
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.push('/insights')}>
+              <Text style={styles.seeAll}>Insights</Text>
+            </Pressable>
+          </View>
+          {soon.map((p, i) => (
+            <View
+              key={p.key}
+              style={[styles.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+              <FoodThumb name={p.name} category={p.category} size={36} />
+              <View style={styles.rowText}>
+                <Text style={[styles.rowName, { color: theme.text }]}>{p.name}</Text>
+                <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
+                  {p.currentQty !== null ? `~${p.currentQty} ${UNIT_LABELS[p.unit]} left` : 'Stock unknown'}
+                  {p.daysRemaining !== null
+                    ? ` · ~${Math.max(1, Math.ceil(p.daysRemaining))}d`
+                    : ''}
+                  {p.depletionAt ? ` · out ~${formatDate(p.depletionAt)}` : ''}
+                </Text>
+                <Text style={[styles.rowMeta, { color: theme.textSecondary }]} numberOfLines={2}>
+                  {p.explanation}
+                </Text>
+              </View>
+              <Badge
+                label={p.shortage ? 'Meal' : p.confidence === 'high' ? 'Soon' : 'Estimate'}
+                tone={p.shortage ? 'red' : p.confidence === 'high' ? 'amber' : 'neutral'}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Add ${p.name} to shopping list`}
+                style={styles.addChip}
+                onPress={() =>
+                  addListItem({
+                    name: p.name,
+                    category: p.category,
+                    quantity: Math.max(1, p.suggestedQty),
+                    unit: p.unit,
+                    source: 'restock',
+                    reason: p.explanation,
+                  })
+                }>
+                <Ionicons name="add" size={16} color={Brand.green900} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Dismiss ${p.name}`}
+                hitSlop={8}
+                onPress={() => dismissRecommendation(p.name)}>
                 <Ionicons name="close" size={16} color={theme.textSecondary} />
               </Pressable>
             </View>

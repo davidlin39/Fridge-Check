@@ -44,7 +44,7 @@ function expiryBadge(daysLeft: number | null): { label: string; tone: BadgeTone 
 
 export default function FridgeScreen() {
   const theme = useTheme();
-  const { state, addItem, updateItem, removeItem, adjustItemQuantity } = useAppStore();
+  const { state, addItem, updateItem, removeItem, adjustItemQuantity, discardItem } = useAppStore();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category | 'all'>('all');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -67,6 +67,10 @@ export default function FridgeScreen() {
   const confirmDelete = (item: InventoryItem) => {
     Alert.alert('Remove item', `Delete ${item.name} from your inventory?`, [
       { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Discard (wasted)',
+        onPress: () => discardItem(item.id),
+      },
       { text: 'Delete', style: 'destructive', onPress: () => removeItem(item.id) },
     ]);
   };

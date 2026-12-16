@@ -93,7 +93,25 @@
       availability states, add-to-plan, mark-as-cooked confirmation
 - [x] Weekly planner screen (Mon–Sun × 4 slots, week nav, servings,
       cooked marking, dietary prefs, list generation)
-- [ ] Phase 7 predictive depletion / household sharing
+
+## Phase 7 — Predictive restocking & consumption intelligence
+
+- [x] `domain/predictions.ts` — EWMA (α=0.3) consumption rates in base
+      units, depletion dates, purchase-cadence replenishment fallback,
+      4-level confidence + explanations, chronological meal-shortage
+      simulation (no baseline/meal double-count, cooked excluded)
+- [x] `inventory_events` typed history (purchased/consumed/discarded/
+      correction/observed/removed) emitted by every inventory action;
+      stored/derived dedupe via `sourceId` (migration `0004`, RLS)
+- [x] Prediction prefs: shopping days, coverage, reminder threshold,
+      safety stock, auto-suggest, opt-in notifications (Settings)
+- [x] Home "Running low soon" card deduped against Phase 5 essentials
+- [x] Insights screen: 7/30/90-day consumption, top purchases + cadence,
+      cooked-meal frequency, upcoming shortages
+- [x] Opt-in local notifications (depletion / meal-shortage / shopping-day)
+      — requires a development build, see `docs/predictions.md`
+- [x] `prediction_history` snapshots + MAE / within-2-days evaluation
+- [ ] Household sharing
 - [ ] Production hardening (EAS build, SMTP, deploy)
 
 ## Milestone 4 — Polish & release

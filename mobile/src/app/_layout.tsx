@@ -52,6 +52,10 @@ function RootNavigator() {
           name="planner"
           options={{ headerShown: false }}
         />
+        <Stack.Screen
+          name="insights"
+          options={{ headerShown: false }}
+        />
       </Stack>
     </ThemeProvider>
   );

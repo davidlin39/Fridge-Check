@@ -44,10 +44,13 @@ import {
 import type {
   DetectedItem,
   DietaryPrefs,
+  InventoryEvent,
   InventoryItem,
   Meal,
   MealConsumption,
   MealPlan,
+  PredictionPrefs,
+  PredictionSnapshot,
   Purchase,
   ScanRecord,
   Unit,
@@ -70,6 +73,15 @@ import {
   normalizeIngredient,
   restockRecommendations,
 } from '@/domain/personalization';
+import {
+  deriveEvents,
+  plannedNotifications,
+  predictIngredients,
+  resolveSnapshots,
+  snapshotsToRecord,
+  capSnapshots,
+} from '@/domain/predictions';
+import { syncNotifications } from '@/lib/notifications';
 import { detectionsToDrafts } from '@/domain/scan';
 import {
   adjustListQuantity,
@@ -97,6 +109,7 @@ import {
   newBatchId,
   pushCollection,
   pushDietary,
+  pushPredictionPrefs,
   recordCookedMeal,
   recordPurchaseBatch,
   remoteIdsFromState,
@@ -115,6 +128,12 @@ type Action =
   | { type: 'inventory/update'; id: string; patch: Partial<Omit<InventoryItem, 'id'>> }
   | { type: 'inventory/remove'; id: string }
   | { type: 'inventory/adjust'; id: string; delta: number }
+  /** Quantity → 0, recorded as 'discarded' (waste) rather than 'removed'. */
+  | { type: 'inventory/discard'; id: string }
+  | { type: 'events/record'; events: InventoryEvent[] }
+  | { type: 'predPrefs/set'; prefs: PredictionPrefs }
+  | { type: 'snapshots/append'; snapshots: PredictionSnapshot[] }
+  | { type: 'snapshots/resolve'; snapshots: PredictionSnapshot[] }
   | { type: 'list/add'; draft: ListDraft }
   | { type: 'list/addMany'; drafts: ListDraft[] }
   | { type: 'list/toggle'; id: string }
@@ -151,25 +170,116 @@ type Action =
     }
   | { type: 'dietary/set'; prefs: DietaryPrefs };
 
+/**
+ * Builds an inventory event. `sourceId` defaults to the event id so the
+ * (user, kind, source_id, name) dedupe index never collides for sourceless
+ * events like corrections.
+ */
+function makeEvent(
+  item: { name: string; unit?: Unit },
+  kind: InventoryEvent['kind'],
+  quantity?: number,
+  sourceId?: string,
+): InventoryEvent {
+  const id = genId();
+  return {
+    id,
+    key: normalizeIngredient(item.name),
+    name: item.name,
+    kind,
+    quantity,
+    unit: item.unit,
+    sourceId: sourceId ?? id,
+    at: new Date().toISOString(),
+  };
+}
+
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'state/hydrate':
       return action.state;
-    case 'inventory/add':
-      return { ...state, inventory: addInventoryItem(state.inventory, action.draft, genId) };
+    case 'inventory/add': {
+      const inventory = addInventoryItem(state.inventory, action.draft, genId);
+      // A manual add restocks without a purchase record → a positive
+      // correction so the prediction engine sees the replenishment.
+      const ev = makeEvent(action.draft, 'correction', action.draft.quantity);
+      return { ...state, inventory, inventoryEvents: [...state.inventoryEvents, ev] };
+    }
     case 'inventory/addMany': {
+      // Scan-driven adds — 'observed' events already cover them (see
+      // 'scan/record'); no correction noise.
       let inventory = state.inventory;
       for (const draft of action.drafts) {
         inventory = addInventoryItem(inventory, draft, genId);
       }
       return { ...state, inventory };
     }
-    case 'inventory/update':
-      return { ...state, inventory: updateInventoryItem(state.inventory, action.id, action.patch) };
-    case 'inventory/remove':
-      return { ...state, inventory: removeInventoryItem(state.inventory, action.id) };
-    case 'inventory/adjust':
-      return { ...state, inventory: adjustQuantity(state.inventory, action.id, action.delta) };
+    case 'inventory/update': {
+      const prev = state.inventory.find((it) => it.id === action.id);
+      const inventory = updateInventoryItem(state.inventory, action.id, action.patch);
+      const events =
+        prev && action.patch.quantity !== undefined && action.patch.quantity !== prev.quantity
+          ? [
+              ...state.inventoryEvents,
+              makeEvent(prev, 'correction', Math.abs(action.patch.quantity - prev.quantity)),
+            ]
+          : state.inventoryEvents;
+      return { ...state, inventory, inventoryEvents: events };
+    }
+    case 'inventory/remove': {
+      const item = state.inventory.find((it) => it.id === action.id);
+      if (!item) return state;
+      return {
+        ...state,
+        inventory: removeInventoryItem(state.inventory, action.id),
+        inventoryEvents: [
+          ...state.inventoryEvents,
+          makeEvent(item, 'removed', item.quantity),
+        ],
+      };
+    }
+    case 'inventory/adjust': {
+      const item = state.inventory.find((it) => it.id === action.id);
+      if (!item) return state;
+      return {
+        ...state,
+        inventory: adjustQuantity(state.inventory, action.id, action.delta),
+        inventoryEvents: [
+          ...state.inventoryEvents,
+          makeEvent(item, 'correction', Math.abs(action.delta)),
+        ],
+      };
+    }
+    case 'inventory/discard': {
+      const item = state.inventory.find((it) => it.id === action.id);
+      if (!item) return state;
+      return {
+        ...state,
+        inventory: state.inventory.map((it) =>
+          it.id === action.id ? { ...it, quantity: 0 } : it,
+        ),
+        inventoryEvents: [
+          ...state.inventoryEvents,
+          makeEvent(item, 'discarded', item.quantity),
+        ],
+      };
+    }
+    case 'events/record':
+      return { ...state, inventoryEvents: [...state.inventoryEvents, ...action.events] };
+    case 'predPrefs/set':
+      return { ...state, predictionPrefs: action.prefs };
+    case 'snapshots/append':
+      return {
+        ...state,
+        predictionSnapshots: capSnapshots([...state.predictionSnapshots, ...action.snapshots]),
+      };
+    case 'snapshots/resolve': {
+      const byId = new Map(action.snapshots.map((s) => [s.id, s]));
+      return {
+        ...state,
+        predictionSnapshots: state.predictionSnapshots.map((s) => byId.get(s.id) ?? s),
+      };
+    }
     case 'list/add':
       return { ...state, shoppingList: mergeIntoList(state.shoppingList, action.draft, genId).list };
     case 'list/addMany':
@@ -186,6 +296,7 @@ function reducer(state: AppState, action: Action): AppState {
     case 'list/clearChecked': {
       const { remaining } = clearChecked(state.shoppingList);
       let inventory = state.inventory;
+      const events = [...state.inventoryEvents];
       for (const p of action.purchases) {
         inventory = addInventoryItem(
           inventory,
@@ -199,20 +310,26 @@ function reducer(state: AppState, action: Action): AppState {
           },
           genId,
         );
+        // sourceId matches the derived purchase event so dedupe holds.
+        events.push(
+          makeEvent(p, 'purchased', p.quantity, `${p.batchId ?? 'single'}:${p.id}`),
+        );
       }
       return {
         ...state,
         inventory,
         shoppingList: remaining,
         purchases: [...state.purchases, ...action.purchases],
+        inventoryEvents: events,
       };
     }
-    case 'scan/record':
+    case 'scan/record': {
+      const scanId = genId();
       return {
         ...state,
         scans: [
           {
-            id: genId(),
+            id: scanId,
             createdAt: new Date().toISOString(),
             source: action.source,
             imageUri: action.imageUri,
@@ -220,7 +337,14 @@ function reducer(state: AppState, action: Action): AppState {
           },
           ...state.scans,
         ],
+        inventoryEvents: [
+          ...state.inventoryEvents,
+          ...action.detections.map((d) =>
+            makeEvent(d, 'observed', d.quantity ?? undefined, `${scanId}:${normalizeIngredient(d.name)}`),
+          ),
+        ],
       };
+    }
     case 'recipes/save':
       if (state.savedRecipes.some((m) => m.name.toLowerCase() === action.meal.name.toLowerCase())) {
         return state;
@@ -301,6 +425,16 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         inventory: applyDeductions(state.inventory, deductions),
         consumptions: [...state.consumptions, consumption],
+        inventoryEvents: [
+          ...state.inventoryEvents,
+          // Stored consumed events carry the *ingredient* key so they match
+          // the derived events exactly — a cook is never counted twice.
+          ...consumption.ingredients
+            .filter((ing) => !ing.optional)
+            .map((ing) =>
+              makeEvent(ing, 'consumed', ing.quantity, `${consumption.batchId}:${normalizeIngredient(ing.name)}`),
+            ),
+        ],
         mealPlans: state.mealPlans.map((p) => ({
           ...p,
           entries: p.entries.map((e) =>
@@ -327,10 +461,23 @@ const seedState = (): AppState => ({
   mealPlans: [],
   consumptions: [],
   dietary: { tags: [] },
+  inventoryEvents: [],
+  predictionPrefs: {
+    shoppingDays: [6],
+    coverageDays: 7,
+    reminderDays: 3,
+    safetyDays: 0,
+    autoSuggest: true,
+    notificationsEnabled: false,
+  },
+  predictionSnapshots: [],
 });
 
 export interface AppStore {
   state: AppState;
+  /** Per-ingredient forecasts (depletion, cadence, shortages) — recomputed
+   * whenever the underlying state changes. */
+  predictions: import('@/domain/predictions').IngredientPrediction[];
   /** True when the last cloud push failed (data remains safe locally). */
   syncError: boolean;
   /** True while account data is being loaded from the cloud. */
@@ -341,6 +488,8 @@ export interface AppStore {
   updateItem: (id: string, patch: Partial<Omit<InventoryItem, 'id'>>) => void;
   removeItem: (id: string) => void;
   adjustItemQuantity: (id: string, delta: number) => void;
+  /** Marks an item wasted: quantity → 0 + 'discarded' event. */
+  discardItem: (id: string) => void;
   addListItem: (draft: ListDraft) => void;
   addListItems: (drafts: ListDraft[]) => void;
   toggleChecked: (id: string) => void;
@@ -391,6 +540,7 @@ export interface AppStore {
   /** Ad-hoc "mark as cooked" for a recipe that isn't on the plan. */
   cookMealNow: (meal: Meal, servings: number, overrides?: Deduction[]) => void;
   setDietaryPrefs: (prefs: DietaryPrefs) => void;
+  setPredictionPrefs: (prefs: PredictionPrefs) => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -472,8 +622,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(userId, synced, remoteIds, 'prefs', state.preferences, setSyncError);
   useCollectionSync(userId, synced, remoteIds, 'plans', state.mealPlans, setSyncError);
   useCollectionSync(userId, synced, remoteIds, 'consumptions', state.consumptions, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
+  useCollectionSync(userId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
 
-  // Dietary preferences are a single row, not a collection.
+  // Dietary + prediction preferences are single rows, not collections.
   useEffect(() => {
     if (!userId || !synced.current) return;
     const timer = setTimeout(() => {
@@ -481,6 +633,73 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, SYNC_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [userId, state.dietary]);
+
+  useEffect(() => {
+    if (!userId || !synced.current) return;
+    const timer = setTimeout(() => {
+      pushPredictionPrefs(userId, state.predictionPrefs).then((ok) => setSyncError(!ok));
+    }, SYNC_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [userId, state.predictionPrefs]);
+
+  // Live per-ingredient forecasts — pure, local, no API calls.
+  const predictions = useMemo(
+    () =>
+      predictIngredients({
+        inventory: state.inventory,
+        purchases: state.purchases,
+        consumptions: state.consumptions,
+        scans: state.scans,
+        events: state.inventoryEvents,
+        plans: state.mealPlans,
+        list: state.shoppingList,
+        prefs: state.predictionPrefs,
+      }),
+    [
+      state.inventory,
+      state.purchases,
+      state.consumptions,
+      state.scans,
+      state.inventoryEvents,
+      state.mealPlans,
+      state.shoppingList,
+      state.predictionPrefs,
+    ],
+  );
+
+  // Record + resolve prediction snapshots (debounced, once per key per day).
+  useEffect(() => {
+    if (!userId || !synced.current) return;
+    const timer = setTimeout(() => {
+      const s = stateRef.current;
+      const fresh = snapshotsToRecord(predictions, s.predictionSnapshots, genId);
+      if (fresh.length) dispatch({ type: 'snapshots/append', snapshots: fresh });
+      const events = deriveEvents({
+        purchases: s.purchases,
+        consumptions: s.consumptions,
+        scans: s.scans,
+        events: s.inventoryEvents,
+      });
+      const resolved = resolveSnapshots(s.predictionSnapshots, events, s.inventory);
+      const changed = resolved.filter(
+        (r, i) => r.outcome && !s.predictionSnapshots[i].outcome,
+      );
+      if (changed.length) dispatch({ type: 'snapshots/resolve', snapshots: changed });
+    }, SYNC_DEBOUNCE_MS * 2);
+    return () => clearTimeout(timer);
+  }, [predictions, userId]);
+
+  // Local notifications: cancel-all + reschedule keeps them deduped and
+  // removes stale predictions. No-op when disabled or permission denied.
+  useEffect(() => {
+    if (!userId || !synced.current) return;
+    const timer = setTimeout(() => {
+      void syncNotifications(
+        plannedNotifications(predictions, stateRef.current.predictionPrefs),
+      );
+    }, SYNC_DEBOUNCE_MS * 3);
+    return () => clearTimeout(timer);
+  }, [predictions, userId]);
 
   /**
    * Shared cook path for plan entries and ad-hoc meals: compute/accept
@@ -532,6 +751,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const store = useMemo<AppStore>(
     () => ({
       state,
+      predictions,
       syncError,
       cloudLoading,
       migrationOffer,
@@ -539,6 +759,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateItem: (id, patch) => dispatch({ type: 'inventory/update', id, patch }),
       removeItem: (id) => dispatch({ type: 'inventory/remove', id }),
       adjustItemQuantity: (id, delta) => dispatch({ type: 'inventory/adjust', id, delta }),
+      discardItem: (id) => dispatch({ type: 'inventory/discard', id }),
       addListItem: (draft) => dispatch({ type: 'list/add', draft }),
       addListItems: (drafts) => dispatch({ type: 'list/addMany', drafts }),
       toggleChecked: (id) => dispatch({ type: 'list/toggle', id }),
@@ -693,6 +914,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       cookMealNow: (meal, servings, overrides) =>
         cookConfirmed({ meal, servings }, overrides),
       setDietaryPrefs: (prefs) => dispatch({ type: 'dietary/set', prefs }),
+      setPredictionPrefs: (prefs) => dispatch({ type: 'predPrefs/set', prefs }),
       importLegacyData: async () => {
         if (!userId) return;
         const legacy = await readLegacyState();
@@ -727,7 +949,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       resetData: () => dispatch({ type: 'state/hydrate', state: seedState() }),
     }),
-    [state, userId, syncError, cloudLoading, migrationOffer, cookConfirmed],
+    [state, userId, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
   );
 
   // With no signed-in user the store is inert (auth screens don't consume
@@ -746,7 +968,7 @@ function useCollectionSync(
   userId: string | null,
   synced: React.MutableRefObject<boolean>,
   remoteIds: React.MutableRefObject<RemoteIds>,
-  collection: 'inventory' | 'list' | 'scans' | 'recipes' | 'prefs' | 'plans' | 'consumptions',
+  collection: 'inventory' | 'list' | 'scans' | 'recipes' | 'prefs' | 'plans' | 'consumptions' | 'events' | 'snapshots',
   items: { id: string }[],
   setSyncError: (v: boolean) => void,
 ) {

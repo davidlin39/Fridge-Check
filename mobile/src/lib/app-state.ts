@@ -6,10 +6,13 @@
 import type {
   DietaryPrefs,
   IngredientPreference,
+  InventoryEvent,
   InventoryItem,
   Meal,
   MealConsumption,
   MealPlan,
+  PredictionPrefs,
+  PredictionSnapshot,
   Purchase,
   ScanRecord,
   ShoppingListItem,
@@ -25,6 +28,9 @@ export interface AppState {
   mealPlans: MealPlan[];
   consumptions: MealConsumption[];
   dietary: DietaryPrefs;
+  inventoryEvents: InventoryEvent[];
+  predictionPrefs: PredictionPrefs;
+  predictionSnapshots: PredictionSnapshot[];
 }
 
 export const emptyState = (): AppState => ({
@@ -37,6 +43,16 @@ export const emptyState = (): AppState => ({
   mealPlans: [],
   consumptions: [],
   dietary: { tags: [] },
+  inventoryEvents: [],
+  predictionPrefs: {
+    shoppingDays: [6],
+    coverageDays: 7,
+    reminderDays: 3,
+    safetyDays: 0,
+    autoSuggest: true,
+    notificationsEnabled: false,
+  },
+  predictionSnapshots: [],
 });
 
 /** True when a snapshot has no user data worth migrating or caching. */
@@ -50,6 +66,8 @@ export function isEmptyState(state: Partial<AppState> | null | undefined): boole
     (state.savedRecipes?.length ?? 0) === 0 &&
     (state.preferences?.length ?? 0) === 0 &&
     (state.mealPlans?.length ?? 0) === 0 &&
-    (state.consumptions?.length ?? 0) === 0
+    (state.consumptions?.length ?? 0) === 0 &&
+    (state.inventoryEvents?.length ?? 0) === 0 &&
+    (state.predictionSnapshots?.length ?? 0) === 0
   );
 }

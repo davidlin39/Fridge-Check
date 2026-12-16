@@ -198,3 +198,68 @@ export interface DietaryPrefs {
   /** Preferred max total minutes; meals over it rank lower. */
   maxMinutes?: number;
 }
+
+// ── Phase 7: consumption intelligence ────────────────────────────────────
+
+/**
+ * Why an inventory-affecting record happened. 'purchased', 'consumed', and
+ * 'observed' are also derivable from purchases/consumptions/scans — the
+ * event rows exist chiefly for what has no other record: corrections,
+ * discards, manual removals.
+ */
+export type InventoryEventKind =
+  | 'purchased'
+  | 'consumed'
+  | 'discarded'
+  | 'correction'
+  | 'observed'
+  | 'removed';
+
+export interface InventoryEvent {
+  id: string;
+  /** normalizeIngredient() key of the affected ingredient. */
+  key: string;
+  /** Display name at the time of the event. */
+  name: string;
+  kind: InventoryEventKind;
+  /** Absolute quantity involved, in `unit` (positive number). */
+  quantity?: number;
+  unit?: Unit;
+  /** Origin record — batchId for purchased/consumed, scan id for observed;
+   * lets derived events dedupe against stored ones. */
+  sourceId?: string;
+  at: string;
+}
+
+export interface PredictionPrefs {
+  /** Weekday numbers 0=Sunday … 6=Saturday the user typically shops. */
+  shoppingDays: number[];
+  /** Days of grocery coverage to buy for. */
+  coverageDays: number;
+  /** "Running low soon" threshold — days of predicted supply. */
+  reminderDays: number;
+  /** Extra buffer on top of coverage, in days of consumption. */
+  safetyDays: number;
+  /** Master switch for proactive "Running low soon" suggestions. */
+  autoSuggest: boolean;
+  /** Local notifications opt-in (permission requested only on enable). */
+  notificationsEnabled: boolean;
+}
+
+/** A prediction written down so its accuracy can be evaluated later. */
+export interface PredictionSnapshot {
+  id: string;
+  /** normalizeIngredient() key. */
+  key: string;
+  name: string;
+  /** When the prediction was made. */
+  predictedAt: string;
+  /** Predicted depletion date (ISO), null when only a rate was forecast. */
+  predictedDepletionAt: string | null;
+  /** Predicted daily consumption in `unit`. */
+  dailyRate: number | null;
+  unit: Unit;
+  /** Set once a confirmed outcome resolves the prediction. */
+  resolvedAt?: string;
+  outcome?: 'depleted' | 'invalidated';
+}
