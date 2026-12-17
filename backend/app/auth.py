@@ -10,21 +10,17 @@ revoked/expired tokens fail immediately.
 
 from __future__ import annotations
 
-import os
-
 import httpx
 from fastapi import Depends, Header, HTTPException
+
+from app.config import get_settings
 
 _TIMEOUT = httpx.Timeout(8.0)
 
 
 def _supabase_env() -> tuple[str | None, str | None]:
-    return (
-        os.environ.get("SUPABASE_URL", "").rstrip("/") or None,
-        os.environ.get("SUPABASE_PUBLISHABLE_KEY")
-        or os.environ.get("SUPABASE_ANON_KEY")
-        or None,
-    )
+    settings = get_settings()
+    return settings.supabase_url, settings.supabase_publishable_key
 
 
 async def verify_supabase_token(token: str) -> str | None:

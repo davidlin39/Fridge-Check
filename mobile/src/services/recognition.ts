@@ -68,6 +68,9 @@ class MockRecognizer implements Recognizer {
   }
 }
 
-export const recognizer: Recognizer = process.env.EXPO_PUBLIC_MOCK_AI
-  ? new MockRecognizer()
-  : new HttpRecognizer();
+// Mock recognition is a development escape hatch only — production builds
+// always call the real backend (and api.ts enforces an https URL there).
+export const recognizer: Recognizer =
+  __DEV__ && process.env.EXPO_PUBLIC_MOCK_AI
+    ? new MockRecognizer()
+    : new HttpRecognizer();

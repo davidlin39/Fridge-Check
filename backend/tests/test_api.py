@@ -18,10 +18,12 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.config import get_settings  # noqa: E402
 from app.main import app  # noqa: E402
-from app.images import MAX_IMAGES  # noqa: E402
 from app.vision import detect_fridge_items, extract_recipe  # noqa: E402
 from app.images import PreparedImage  # noqa: E402
+
+MAX_IMAGES = get_settings().max_images
 
 client = TestClient(app)
 

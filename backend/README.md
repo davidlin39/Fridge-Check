@@ -6,8 +6,8 @@ with a strict JSON schema, and normalized into the app's domain vocabulary.
 Images are held in memory only — never stored or logged.
 
 All secrets live in `.env` (see `.env.example`). The `OPENAI_API_KEY` never
-leaves this service — the app uploads only images. **Local development only**
-until auth and rate limiting land.
+leaves this service — the app uploads only images. Production deployment:
+`docs/deployment.md` (Render blueprint in `render.yaml`).
 
 ## Endpoints
 
@@ -107,8 +107,11 @@ curl -X POST http://127.0.0.1:8000/api/scan/recipe \
 ```
 
 `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` must be set in `.env`; tokens
-are verified against `/auth/v1/user` and per-user rate-limited
-(`RATE_LIMIT_PER_MINUTE`, default 20). See `docs/supabase-setup.md`.
+are verified against `/auth/v1/user`. Limits: `RATE_LIMIT_PER_MINUTE`
+(per-user burst, default 20) and `AI_DAILY_LIMIT_PER_USER` (per-user daily
+quota, default 50 — persisted atomically via the `ai_usage_hit` RPC when
+`SUPABASE_SERVICE_ROLE_KEY` is set, in-memory otherwise).
+See `docs/supabase-setup.md`.
 
 ## Unit tests
 
@@ -121,6 +124,7 @@ Mocked model + auth responses — no keys needed, no paid calls:
 ## Errors
 
 `400` invalid/missing/empty images · `401` missing/invalid token ·
-`413` too many or too large · `415` unsupported format ·
-`429` rate limit · `503` `OPENAI_API_KEY` or Supabase env not set ·
-`502` model/upstream failure.
+`413` too many or too large (incl. whole-body cap) · `415` unsupported
+format · `429` per-minute or daily quota · `503` `OPENAI_API_KEY`,
+Supabase env, usage accounting, or provider quota · `504` model timeout ·
+`502` other upstream failure · `500` generic safe error (no internals).

@@ -32,7 +32,12 @@ name, RLS, `updated_at` trigger).
 (typed consumption tracking with a dedupe index on
 `user_id + kind + source_id + name`), `prediction_preferences` (one row
 per user), and `prediction_history` (prediction snapshots for accuracy
-evaluation). Apply all four — each is idempotent and can be re-run
+evaluation).
+
+`supabase/migrations/0005_ai_usage.sql` adds `ai_usage_daily` and the
+atomic `ai_usage_hit` RPC the backend uses for per-user daily AI quotas.
+It deliberately has no client policies — only the service role can
+execute it. Apply all five — each is idempotent and can be re-run
 safely.
 
 **Option A — SQL editor** (no CLI needed): Dashboard → **SQL Editor** →

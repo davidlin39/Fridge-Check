@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 from typing import Any
 
 from fastapi import HTTPException
 
+from app.config import get_settings
 from app.images import PreparedImage
 from app.schemas import (
     Detection,
@@ -27,10 +27,6 @@ from app.schemas import (
     RecipeScanResponse,
     StorageLocation,
 )
-
-def _model() -> str:
-    # Read lazily so `.env` (loaded by main.py) is always picked up.
-    return os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 
 
 CATEGORIES = [c.value for c in GroceryCategory]
@@ -189,14 +185,25 @@ def generate_recipe(req: MealGenerateRequest) -> GeneratedRecipe:
 
 
 def _call_model(prompt: str, images: list[PreparedImage], schema_name: str, schema: dict) -> dict[str, Any]:
-    """One Responses API call; returns the parsed JSON object."""
-    if not os.environ.get("OPENAI_API_KEY"):
+    """One Responses API call; returns the parsed JSON object.
+
+    Sync by design — endpoints run it via `asyncio.to_thread` so a slow
+    model call never blocks the event loop. Errors map to safe,
+    user-facing statuses; no internal exception details leak.
+    """
+    settings = get_settings()
+    if not settings.openai_api_key:
         raise HTTPException(
             status_code=503,
-            detail="OPENAI_API_KEY is not configured on the backend.",
+            detail="AI features are not configured on the backend.",
         )
     try:
-        from openai import OpenAI
+        from openai import (
+            APITimeoutError,
+            APIConnectionError,
+            OpenAI,
+            RateLimitError,
+        )
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="openai package not installed.") from exc
 
@@ -206,10 +213,10 @@ def _call_model(prompt: str, images: list[PreparedImage], schema_name: str, sche
         for img in images
     ]
 
-    client = OpenAI()
+    client = OpenAI(api_key=settings.openai_api_key, timeout=settings.openai_timeout_seconds)
     try:
         resp = client.responses.create(
-            model=_model(),
+            model=settings.openai_model,
             input=[{"role": "user", "content": content}],
             text={
                 "format": {
@@ -219,9 +226,29 @@ def _call_model(prompt: str, images: list[PreparedImage], schema_name: str, sche
                     "strict": True,
                 }
             },
+            timeout=settings.openai_timeout_seconds,
         )
-    except Exception as exc:  # network/auth/quota — surface as upstream failure
-        raise HTTPException(status_code=502, detail=f"Vision request failed: {type(exc).__name__}") from exc
+    except RateLimitError as exc:
+        # Provider quota/rate cap — not the user's per-day limit (usage.py).
+        raise HTTPException(
+            status_code=503,
+            detail="The AI service is temporarily rate-limited — please try again in a moment.",
+        ) from exc
+    except APITimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="The AI service took too long to respond — please try again.",
+        ) from exc
+    except APIConnectionError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not reach the AI service — please try again.",
+        ) from exc
+    except Exception as exc:  # auth/other upstream failures — no details leak
+        raise HTTPException(
+            status_code=502,
+            detail="The AI service returned an unexpected error — please try again.",
+        ) from exc
 
     try:
         return json.loads(resp.output_text)

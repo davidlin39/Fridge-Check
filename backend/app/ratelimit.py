@@ -1,24 +1,25 @@
 """Tiny in-memory per-user rate limiter for the AI endpoints.
 
-A sliding window per key; the process is single-instance dev-only, so
-in-memory is the right scope — swap for Redis if this ever runs multi-node.
+A sliding window per key; single-process scope. The per-minute limit comes
+from `RATE_LIMIT_PER_MINUTE` (see config.py); the *daily* persistent quota
+lives in usage.py. Swap for Redis/Postgres if this ever runs multi-node.
 """
 
 from __future__ import annotations
 
-import os
 import time
 from collections import defaultdict, deque
 
 from fastapi import HTTPException
 
-_LIMIT = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "20"))
+from app.config import get_settings
+
 _WINDOW_SECONDS = 60.0
 
 
 class RateLimiter:
-    def __init__(self, limit: int = _LIMIT, window: float = _WINDOW_SECONDS) -> None:
-        self.limit = limit
+    def __init__(self, limit: int | None = None, window: float = _WINDOW_SECONDS) -> None:
+        self.limit = limit if limit is not None else get_settings().rate_limit_per_minute
         self.window = window
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 

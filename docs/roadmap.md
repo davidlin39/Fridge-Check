@@ -112,7 +112,22 @@
       — requires a development build, see `docs/predictions.md`
 - [x] `prediction_history` snapshots + MAE / within-2-days evaluation
 - [ ] Household sharing
-- [ ] Production hardening (EAS build, SMTP, deploy)
+
+## Phase 8 — Production readiness
+
+- [x] `render.yaml` blueprint (Python 3.12, health check, `sync:false`
+      secrets) + `docs/deployment.md` (env vars, verification, rollback)
+- [x] `app/config.py` — ENVIRONMENT-gated settings; production refuses to
+      boot without required keys or with wildcard CORS
+- [x] CORS locked to explicit origins (native apps unaffected); whole-body
+      size cap middleware; generic-500 handler (no stack traces)
+- [x] Per-user daily AI quota persisted atomically via `ai_usage_hit` RPC
+      (migration `0005`, service-role only) + per-minute limiter
+- [x] OpenAI calls off the event loop, hard timeout, quota/timeout/conn
+      errors → safe 503/504/502; uploads re-encoded + downscaled to 1568px
+- [x] Mobile: `EXPO_PUBLIC_API_URL` must be https in production — no
+      silent localhost/mock fallback; identical in-flight requests deduped
+- [ ] Production hardening (EAS build, SMTP)
 
 ## Milestone 4 — Polish & release
 

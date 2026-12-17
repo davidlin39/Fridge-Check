@@ -37,7 +37,22 @@ export class ApiError extends Error {
 }
 
 export function apiBaseUrl(): string {
-  if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL;
+  const configured = process.env.EXPO_PUBLIC_API_URL;
+  if (configured) {
+    // Production builds must talk to the deployed backend over HTTPS —
+    // never silently downgrade to http or a local address.
+    if (!__DEV__ && !configured.startsWith('https://')) {
+      throw new ApiError(
+        'EXPO_PUBLIC_API_URL must be an https:// URL in production builds.',
+      );
+    }
+    return configured;
+  }
+  if (!__DEV__) {
+    // No silent localhost/mock fallback outside development.
+    throw new ApiError('The backend URL is not configured for this build.');
+  }
+  // Dev only: derive the host from Metro so Expo Go on LAN just works.
   const host = Constants.expoConfig?.hostUri?.split(':')[0];
   return `http://${host ?? 'localhost'}:8000`;
 }
@@ -52,7 +67,22 @@ async function compressForUpload(uri: string): Promise<{ uri: string; name: stri
   return { uri: result.uri, name: 'scan.jpg', type: 'image/jpeg' };
 }
 
+/** In-flight request dedupe — a double tap shares one request. */
+const inflight = new Map<string, Promise<unknown>>();
+
+function deduped<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const pending = inflight.get(key);
+  if (pending) return pending as Promise<T>;
+  const p = run().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
 async function postImages<T>(path: string, imageUris: string[]): Promise<T> {
+  return deduped(`${path}:${imageUris.join(',')}`, () => postImagesRaw<T>(path, imageUris));
+}
+
+async function postImagesRaw<T>(path: string, imageUris: string[]): Promise<T> {
   const token = await getAccessToken();
   if (!token) {
     throw new ApiError('You need to be signed in to scan.', 401);
@@ -140,6 +170,12 @@ export interface GeneratedRecipePayload {
 
 /** Dish request → generated recipe. JSON body, no images. */
 export async function generateMeal(input: GenerateMealInput): Promise<GeneratedRecipePayload> {
+  return deduped(`/api/meals/generate:${JSON.stringify(input)}`, () =>
+    generateMealRaw(input),
+  );
+}
+
+async function generateMealRaw(input: GenerateMealInput): Promise<GeneratedRecipePayload> {
   const token = await getAccessToken();
   if (!token) {
     throw new ApiError('You need to be signed in to generate recipes.', 401);
