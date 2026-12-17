@@ -252,6 +252,29 @@ export default function SettingsScreen() {
           />
         </Card>
 
+        {__DEV__ && (
+          <>
+            <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>DEVELOPER</Text>
+            <Card style={styles.group}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push('/dev-simulator')}
+                style={styles.row}>
+                <Ionicons name="flask-outline" size={20} color={Brand.green700} />
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowTitle, { color: theme.text }]}>
+                    Prediction simulator
+                  </Text>
+                  <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                    90-day fixture · predicted vs actual depletion
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+              </Pressable>
+            </Card>
+          </>
+        )}
+
         <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>DATA</Text>
         <Card style={styles.group}>
           <Pressable

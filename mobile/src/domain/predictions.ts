@@ -839,6 +839,7 @@ export function resolveSnapshots(
   snapshots: PredictionSnapshot[],
   events: InventoryEvent[],
   inventory: InventoryItem[],
+  now = new Date(),
 ): PredictionSnapshot[] {
   return snapshots.map((s) => {
     if (s.outcome) return s;
@@ -859,7 +860,7 @@ export function resolveSnapshots(
     // Current stock at zero confirms depletion even without an event.
     const items = inventory.filter((it) => ingredientKey(it.name) === s.key);
     if (items.length && items.every((it) => it.quantity <= 0)) {
-      return { ...s, outcome: 'depleted', resolvedAt: new Date().toISOString() };
+      return { ...s, outcome: 'depleted', resolvedAt: now.toISOString() };
     }
     return s;
   });

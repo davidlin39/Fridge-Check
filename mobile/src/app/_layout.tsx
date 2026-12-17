@@ -56,6 +56,10 @@ function RootNavigator() {
           name="insights"
           options={{ headerShown: false }}
         />
+        <Stack.Screen
+          name="dev-simulator"
+          options={{ headerShown: false }}
+        />
       </Stack>
     </ThemeProvider>
   );

@@ -149,3 +149,33 @@ unknown quantities, corrections vs consumption, stored/derived dedupe,
 meal shortages (cooked exclusion, no double-count), multiple shopping
 days, disabled-notifications planning, snapshot resolution/invalidation,
 MAE metrics, and UTC boundary stability.
+
+## Development simulator
+
+`mobile/src/dev/simulator.ts` generates a **deterministic** 90-day
+synthetic history (seeded PRNG, fixed start date) covering regular egg
+consumption, weekly milk purchases, irregular banana purchases, a
+chicken-consumption regime change, bulk rice, occasional groceries,
+corrections, discards, removals, cooked meals, scan observations,
+restocks, and confirmed depletions. Because the generator tracks true
+balances, it knows each item's *actual* stockout moment (`sim.truth`) —
+that's the ground truth predicted depletion dates are scored against.
+
+- `sliceSimulation(sim, now)` truncates every collection and replays
+  inventory at a simulated "now" — **no future-data leakage**.
+- `predictAt(sim, day)` runs the real engine at that simulated day.
+- `backtest(sim)` walks time in 7-day checkpoints, records snapshots,
+  resolves them against later events via the production pipeline, and
+  reports both snapshot-based metrics and exact truth-based MAE /
+  within-2-days %.
+
+The `/dev-simulator` screen (Settings → Developer, `__DEV__`-gated)
+provides a time-advance stepper and a predicted-vs-actual table with
+error days per ingredient plus aggregate backtest metrics.
+
+**Isolation:** the module returns plain unattached domain objects — it
+never imports AppContext, storage, Supabase, or the network, so fixture
+data can never reach a real account or production database.
+`src/dev/__tests__/simulator.test.ts` (25 tests) covers determinism,
+every scripted behavior, truncation/replay, backtest metrics, and
+isolation.
