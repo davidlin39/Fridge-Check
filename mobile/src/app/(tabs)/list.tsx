@@ -1,12 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 
 import { CategoryIcon } from '@/components/category-icon';
+import { ListAddBar } from '@/components/list-add-bar';
 import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { knownItems } from '@/domain/autofill';
 import { CATEGORY_META, UNIT_LABELS } from '@/domain/categories';
 import { restockSuggestions } from '@/domain/inventory';
 import { groupByCategory, namesOnList, toDraft } from '@/domain/shoppingList';
@@ -36,7 +38,6 @@ export default function ListScreen() {
     clearPurchased,
   } = useAppStore();
 
-  const [draft, setDraft] = useState('');
   const [done, setDone] = useState(false);
 
   const sections = useMemo(
@@ -48,17 +49,27 @@ export default function ListScreen() {
     () => restockSuggestions(state.inventory).filter((s) => !onList.has(s.name.toLowerCase())).slice(0, 4),
     [state.inventory, onList],
   );
+  const catalog = useMemo(
+    () =>
+      knownItems({
+        inventory: state.inventory,
+        purchases: state.purchases,
+        scans: state.scans,
+        savedRecipes: state.savedRecipes,
+        preferences: state.preferences,
+      }),
+    [
+      state.inventory,
+      state.purchases,
+      state.scans,
+      state.savedRecipes,
+      state.preferences,
+    ],
+  );
 
   const total = state.shoppingList.length;
   const checked = state.shoppingList.filter((it) => it.checked).length;
   const progress = total === 0 ? 0 : checked / total;
-
-  const addManual = () => {
-    const name = draft.trim();
-    if (!name) return;
-    addListItem(toDraft(name, 'other', 1, 'count', 'manual', 'Added by you'));
-    setDraft('');
-  };
 
   const markPurchased = () => {
     clearPurchased();
@@ -82,32 +93,9 @@ export default function ListScreen() {
             </View>
           )}
         </View>
-      }>
-      <View
-        style={[
-          styles.addRow,
-          { backgroundColor: theme.card, borderColor: theme.border },
-        ]}>
-        <Ionicons name="add-circle-outline" size={18} color={theme.textSecondary} />
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Add an item…"
-          placeholderTextColor={theme.textSecondary}
-          returnKeyType="done"
-          onSubmitEditing={addManual}
-          style={[styles.addInput, { color: theme.text }]}
-        />
-        {draft.trim().length > 0 && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add item"
-            onPress={addManual}
-            style={styles.addGo}>
-            <Ionicons name="arrow-up" size={15} color="#FFFFFF" />
-          </Pressable>
-        )}
-      </View>
+      }
+      keyboardShouldPersistTaps="handled">
+      <ListAddBar catalog={catalog} onAdd={addListItem} />
 
       {quickAdds.length > 0 && (
         <View style={styles.quickWrap}>
@@ -296,29 +284,6 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 3,
     backgroundColor: Brand.green500,
-  },
-  addRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    borderRadius: Radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingLeft: Spacing.three,
-    paddingRight: 6,
-    paddingVertical: 6,
-  },
-  addInput: {
-    flex: 1,
-    fontSize: 16,
-    paddingVertical: 8,
-  },
-  addGo: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Brand.green900,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   quickWrap: {
     gap: Spacing.two,
