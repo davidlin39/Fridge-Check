@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 
 import { FoodThumb } from '@/components/food-thumb';
@@ -18,6 +18,7 @@ import type {
   StorageLocation,
 } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
+import { confirmDialog } from '@/lib/dialogs';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
 
@@ -65,6 +66,15 @@ export default function FridgeScreen() {
   })).filter((s) => s.items.length > 0);
 
   const confirmDelete = (item: InventoryItem) => {
+    if (Platform.OS === 'web') {
+      void confirmDialog('Remove item', `Delete ${item.name} from your inventory?`, {
+        confirmLabel: 'Delete',
+        destructive: true,
+      }).then((ok) => {
+        if (ok) removeItem(item.id);
+      });
+      return;
+    }
     Alert.alert('Remove item', `Delete ${item.name} from your inventory?`, [
       { text: 'Cancel', style: 'cancel' },
       {

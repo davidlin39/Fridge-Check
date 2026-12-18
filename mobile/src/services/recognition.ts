@@ -11,6 +11,7 @@ import { mockScan } from '@/domain/scan';
 import type { DetectedItem, MealIngredient } from '@/domain/types';
 import { scanFridge, scanRecipe } from '@/lib/api';
 import type { ScannedRecipe } from '@/lib/recognition-map';
+import { isGuestSession } from '@/store/AuthContext';
 
 export interface Recognizer {
   /** True when results are simulated rather than model output. */
@@ -68,9 +69,27 @@ class MockRecognizer implements Recognizer {
   }
 }
 
-// Mock recognition is a development escape hatch only — production builds
-// always call the real backend (and api.ts enforces an https URL there).
-export const recognizer: Recognizer =
-  __DEV__ && process.env.EXPO_PUBLIC_MOCK_AI
-    ? new MockRecognizer()
-    : new HttpRecognizer();
+const mockRecognizer = new MockRecognizer();
+const httpRecognizer = new HttpRecognizer();
+
+const isSimulated = (): boolean =>
+  isGuestSession() || Boolean(__DEV__ && process.env.EXPO_PUBLIC_MOCK_AI);
+
+// Signed-in production builds always call the real backend (and api.ts
+// enforces an https URL there). Guest demo mode and dev EXPO_PUBLIC_MOCK_AI
+// route through MockRecognizer so visitors can try scanning without an account.
+export const recognizer: Recognizer = {
+  get simulated() {
+    return isSimulated();
+  },
+  detect(imageUris: string[]) {
+    return isSimulated()
+      ? mockRecognizer.detect(imageUris)
+      : httpRecognizer.detect(imageUris);
+  },
+  detectRecipe(imageUris: string[]) {
+    return isSimulated()
+      ? mockRecognizer.detectRecipe(imageUris)
+      : httpRecognizer.detectRecipe(imageUris);
+  },
+};

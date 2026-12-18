@@ -110,3 +110,17 @@ or a paid plan (no sleeping).
 - Migrations are append-only/idempotent; `0005` is additive, so rolling
   the service back does not require a schema rollback. If you ever must
   remove it: `drop function ai_usage_hit; drop table ai_usage_daily;`
+
+## 9. Deploying the Web App (Vercel)
+
+`vercel.json` at the repo root exports the Expo web SPA (`mobile/dist`) with
+client-side route rewrites:
+
+1. Import `davidlin39/Fridge-Check` in Vercel (keep root directory as repo root).
+2. Add optional environment variables if you want real accounts/AI on web:
+   - `EXPO_PUBLIC_API_URL=https://fridge-check-api.onrender.com`
+   - `EXPO_PUBLIC_SUPABASE_URL`
+   - `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+   (Without these, visitors can still use **Try interactive demo** with zero setup.)
+3. In Render, add your Vercel URL (e.g. `https://fridge-check.vercel.app`) to
+   `ALLOWED_ORIGINS` so signed-in browser scans pass CORS preflight.

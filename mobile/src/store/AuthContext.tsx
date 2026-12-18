@@ -19,8 +19,19 @@ import { authCallbackUrl, resetPasswordUrl } from '@/lib/auth-links';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { clearLocalStateForSignOut } from '@/lib/local-state';
 
+export const GUEST_USER_ID = 'guest-demo';
+
+let guestActive = false;
+
+/** True when the user is exploring in local guest demo mode. */
+export function isGuestSession(): boolean {
+  return guestActive;
+}
+
 export interface AuthStore {
   session: Session | null;
+  /** True when exploring locally in guest demo mode (no account needed). */
+  isGuest: boolean;
   /** True while the persisted session is being restored on launch. */
   loading: boolean;
   /** True when Supabase env vars are missing. */
@@ -28,6 +39,7 @@ export interface AuthStore {
   userId: string | null;
   email: string | null;
   displayName: string | null;
+  enterGuestMode: () => void;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<'confirm-email' | 'signed-in'>;
   signOut: () => Promise<void>;
@@ -45,6 +57,7 @@ function authError(err: { message?: string } | null): Error {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
+  const [isGuest, setIsGuest] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -54,6 +67,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
+      if (next) {
+        guestActive = false;
+        setIsGuest(false);
+      }
       setLoading(false);
     });
     return () => sub.subscription.unsubscribe();
@@ -61,18 +78,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const store = useMemo<AuthStore>(() => {
     const user = session?.user ?? null;
-    const displayName =
-      (user?.user_metadata?.display_name as string | undefined) ??
-      user?.email?.split('@')[0] ??
-      null;
+    const displayName = isGuest
+      ? 'Guest'
+      : (user?.user_metadata?.display_name as string | undefined) ??
+        user?.email?.split('@')[0] ??
+        null;
 
     return {
       session,
+      isGuest,
       loading,
       configured: supabaseConfigured,
-      userId: user?.id ?? null,
-      email: user?.email ?? null,
+      userId: isGuest ? GUEST_USER_ID : (user?.id ?? null),
+      email: isGuest ? 'demo@fridgecheck.app' : (user?.email ?? null),
       displayName,
+      enterGuestMode: () => {
+        guestActive = true;
+        setIsGuest(true);
+      },
       signIn: async (email, password) => {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw authError(error);
@@ -93,6 +116,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       signOut: async () => {
         await clearLocalStateForSignOut();
+        if (guestActive) {
+          guestActive = false;
+          setIsGuest(false);
+          return;
+        }
         const { error } = await supabase.auth.signOut();
         if (error) throw authError(error);
       },
@@ -107,13 +135,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw authError(error);
       },
       deleteAccount: async () => {
+        if (guestActive) {
+          await clearLocalStateForSignOut();
+          guestActive = false;
+          setIsGuest(false);
+          return;
+        }
         const { error } = await supabase.rpc('delete_account');
         if (error) throw authError(error);
         await clearLocalStateForSignOut();
         await supabase.auth.signOut();
       },
     };
-  }, [session, loading]);
+  }, [session, isGuest, loading]);
 
   return <AuthContext.Provider value={store}>{children}</AuthContext.Provider>;
 }

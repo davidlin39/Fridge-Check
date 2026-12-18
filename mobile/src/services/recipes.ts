@@ -12,11 +12,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 
+import { MEAL_CATALOG } from '@/domain/meals';
 import { normalizeIngredient } from '@/domain/personalization';
 import type { Meal } from '@/domain/types';
 import { generateMeal, type GenerateMealInput } from '@/lib/api';
 import { mapCategory, mapUnit } from '@/lib/recognition-map';
 import { getUserId } from '@/lib/supabase';
+import { GUEST_USER_ID, isGuestSession } from '@/store/AuthContext';
 
 const CACHE_VERSION = 'fridgecheck/recipes/v1';
 const MAX_CACHED = 40;
@@ -35,8 +37,12 @@ function requestKey(input: GenerateMealInput): string {
   ].join('|');
 }
 
+async function activeUserId(): Promise<string | null> {
+  return isGuestSession() ? GUEST_USER_ID : getUserId();
+}
+
 export async function cachedRecipes(): Promise<Meal[]> {
-  const userId = await getUserId();
+  const userId = await activeUserId();
   if (!userId) return [];
   try {
     const raw = await AsyncStorage.getItem(cacheKey(userId));
@@ -47,11 +53,60 @@ export async function cachedRecipes(): Promise<Meal[]> {
 }
 
 async function persistCache(meal: Meal) {
-  const userId = await getUserId();
+  const userId = await activeUserId();
   if (!userId) return;
   const existing = await cachedRecipes();
   const next = [meal, ...existing.filter((m) => m.id !== meal.id)].slice(0, MAX_CACHED);
   await AsyncStorage.setItem(cacheKey(userId), JSON.stringify(next)).catch(() => {});
+}
+
+async function generateDemoMeal(input: GenerateMealInput, key: string): Promise<Meal> {
+  await new Promise<void>((r) => setTimeout(r, 650));
+  const query = input.request.trim();
+  const lower = query.toLowerCase();
+  const servings = input.servings ?? 4;
+  const matched = MEAL_CATALOG.find(
+    (m) =>
+      m.name.toLowerCase().includes(lower) ||
+      lower.includes(m.name.toLowerCase()) ||
+      m.ingredients.some((i) => lower.includes(i.name.toLowerCase())),
+  );
+  if (matched) {
+    return {
+      ...matched,
+      id: Crypto.randomUUID(),
+      servings,
+      source: 'generated',
+      cacheKey: key,
+    };
+  }
+  const title = query
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+  return {
+    id: Crypto.randomUUID(),
+    name: title || 'Weeknight Fridge Skillet',
+    description: 'Generated in demo mode using common fridge staples.',
+    servings,
+    prepMinutes: 15,
+    cookMinutes: 20,
+    source: 'generated',
+    cacheKey: key,
+    ingredients: [
+      { name: 'Olive Oil', category: 'pantry', quantity: 2, unit: 'tbsp' },
+      { name: 'Garlic', category: 'produce', quantity: 3, unit: 'count' },
+      { name: 'Spinach', category: 'produce', quantity: 1, unit: 'pack' },
+      { name: 'Eggs', category: 'dairy', quantity: 4, unit: 'count' },
+      { name: 'Parmesan', category: 'dairy', quantity: 0.5, unit: 'cup' },
+    ],
+    instructions: [
+      'Warm olive oil in a large skillet over medium heat and saute minced garlic for 1 minute.',
+      'Add main ingredients and spinach, tossing until tender and fragrant.',
+      'Season to taste, finish with parmesan, and serve warm.',
+    ],
+  };
 }
 
 /** In-flight dedupe + session cache so identical taps don't refire. */
@@ -77,6 +132,12 @@ export async function generateRecipe(input: GenerateMealInput): Promise<Meal> {
     if (stored) {
       sessionCache.set(key, stored);
       return stored;
+    }
+    if (isGuestSession()) {
+      const demo = await generateDemoMeal(input, key);
+      sessionCache.set(key, demo);
+      await persistCache(demo);
+      return demo;
     }
     const payload = await generateMeal(input);
     const meal: Meal = {

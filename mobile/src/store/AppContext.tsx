@@ -552,7 +552,8 @@ const StoreContext = createContext<AppStore | null>(null);
 const SYNC_DEBOUNCE_MS = 600;
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const { userId } = useAuth();
+  const { userId, isGuest } = useAuth();
+  const syncUserId = isGuest ? null : userId;
   const [state, dispatch] = useReducer(reducer, undefined, emptyState);
   const [ready, setReady] = useState(false);
   const [cloudLoading, setCloudLoading] = useState(false);
@@ -577,6 +578,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     synced.current = false;
     remoteIds.current = emptyRemoteIds();
+
+    if (isGuest) {
+      (async () => {
+        const cached = await readCache(userId);
+        if (cancelled) return;
+        dispatch({
+          type: 'state/hydrate',
+          state: isEmptyState(cached) ? seedState() : cached,
+        });
+        synced.current = true;
+        setSyncError(false);
+        setCloudLoading(false);
+        setReady(true);
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
 
     (async () => {
       const cached = await readCache(userId);
@@ -606,41 +625,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, isGuest]);
 
-  // Cache every state change for the signed-in account.
+  // Cache every state change for the signed-in account or guest demo.
   useEffect(() => {
     if (!userId || !synced.current) return;
     writeCache(userId, state);
   }, [state, userId]);
 
-  // Debounced replay-diff sync, one effect per collection.
-  useCollectionSync(userId, synced, remoteIds, 'inventory', state.inventory, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'list', state.shoppingList, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'scans', state.scans, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'recipes', state.savedRecipes, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'prefs', state.preferences, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'plans', state.mealPlans, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'consumptions', state.consumptions, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
-  useCollectionSync(userId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
+  // Debounced replay-diff sync, one effect per collection (disabled in guest mode).
+  useCollectionSync(syncUserId, synced, remoteIds, 'inventory', state.inventory, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'list', state.shoppingList, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'scans', state.scans, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'recipes', state.savedRecipes, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'prefs', state.preferences, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'plans', state.mealPlans, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'consumptions', state.consumptions, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
 
   // Dietary + prediction preferences are single rows, not collections.
   useEffect(() => {
-    if (!userId || !synced.current) return;
+    if (!syncUserId || !synced.current) return;
     const timer = setTimeout(() => {
-      pushDietary(userId, state.dietary).then((ok) => setSyncError(!ok));
+      pushDietary(syncUserId, state.dietary).then((ok) => setSyncError(!ok));
     }, SYNC_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [userId, state.dietary]);
+  }, [syncUserId, state.dietary]);
 
   useEffect(() => {
-    if (!userId || !synced.current) return;
+    if (!syncUserId || !synced.current) return;
     const timer = setTimeout(() => {
-      pushPredictionPrefs(userId, state.predictionPrefs).then((ok) => setSyncError(!ok));
+      pushPredictionPrefs(syncUserId, state.predictionPrefs).then((ok) => setSyncError(!ok));
     }, SYNC_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [userId, state.predictionPrefs]);
+  }, [syncUserId, state.predictionPrefs]);
 
   // Live per-ingredient forecasts — pure, local, no API calls.
   const predictions = useMemo(
@@ -724,6 +743,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const consumption = consumptionFor(entry, batchId, genId);
     if (!target.id) consumption.entryId = undefined;
     dispatch({ type: 'meal/cook', consumption, deductions });
+    if (isGuest) return;
     recordCookedMeal(
       batchId,
       target.id ?? null,
@@ -746,7 +766,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         setSyncError(true);
       });
-  }, [userId]);
+  }, [userId, isGuest]);
 
   const store = useMemo<AppStore>(
     () => ({
@@ -779,6 +799,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           purchasedAt: new Date().toISOString(),
         }));
         dispatch({ type: 'list/clearChecked', purchases });
+        if (isGuest) return;
         // Transactional + idempotent server-side; the replay effects reconcile
         // inventory/list afterwards regardless of outcome.
         recordPurchaseBatch(
@@ -949,7 +970,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       resetData: () => dispatch({ type: 'state/hydrate', state: seedState() }),
     }),
-    [state, userId, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
+    [state, userId, isGuest, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
   );
 
   // With no signed-in user the store is inert (auth screens don't consume

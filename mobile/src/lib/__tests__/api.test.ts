@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError, apiBaseUrl, generateMeal } from '@/lib/api';
+import { ApiError, apiBaseUrl, generateMeal, scanFridge, scanRecipe } from '@/lib/api';
 
 vi.mock('expo-constants', () => ({
   default: { expoConfig: { hostUri: '192.168.1.5:8081' } },
@@ -57,10 +57,58 @@ describe('apiBaseUrl', () => {
     expect(apiBaseUrl()).toBe('https://fridge-check-api.onrender.com');
   });
 
+  it('strips trailing slashes from EXPO_PUBLIC_API_URL', () => {
+    vi.stubGlobal('__DEV__', false);
+    vi.stubEnv('EXPO_PUBLIC_API_URL', 'https://fridge-check-api.onrender.com///');
+    expect(apiBaseUrl()).toBe('https://fridge-check-api.onrender.com');
+  });
+
   it('refuses to fall back to localhost in production', () => {
     vi.stubGlobal('__DEV__', false);
     vi.stubEnv('EXPO_PUBLIC_API_URL', '');
     expect(() => apiBaseUrl()).toThrow(/not configured/);
+  });
+});
+
+describe('image scans (multipart upload)', () => {
+  beforeEach(() => {
+    vi.stubEnv('EXPO_PUBLIC_API_URL', 'https://api.example.com/');
+  });
+
+  it('uploads a real Blob on web browsers instead of [object Object]', async () => {
+    vi.stubGlobal('document', {});
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('blob:')) {
+        return new Response(new Blob(['jpeg-bytes'], { type: 'image/jpeg' }), { status: 200 });
+      }
+      expect(url).toBe('https://api.example.com/api/scan/fridge');
+      const form = init?.body as FormData;
+      const entry = form.get('images');
+      expect(entry).toBeInstanceOf(Blob);
+      return jsonResponse({ detections: [{ name: 'Milk', category: 'dairy', quantity: 1, unit: 'bottle', confidence: 0.9 }] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const items = await scanFridge(['blob:https://app.example.com/img-1']);
+    expect(items).toHaveLength(1);
+    expect(items[0].name).toBe('Milk');
+  });
+
+  it('sends recipe scan to normalized URL without double slash', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe('https://api.example.com/api/scan/recipe');
+      return jsonResponse({
+        name: 'Pasta',
+        servings: 2,
+        ingredients: [],
+        instructions: [],
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await scanRecipe(['file:///tmp/recipe.jpg']);
+    expect(result.meal.name).toBe('Pasta');
   });
 });
 

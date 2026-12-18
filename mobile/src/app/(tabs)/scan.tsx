@@ -4,9 +4,9 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Animated,
   Easing,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { recognizer } from '@/services/recognition';
 import { ensureAiConsent } from '@/lib/consent';
+import { alertDialog } from '@/lib/dialogs';
 import type { DetectedItem, ScanRecord } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -63,7 +64,7 @@ export default function ScanScreen() {
         toValue: 220,
         duration: 1300,
         easing: Easing.inOut(Easing.ease),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }),
     );
     loop.start();
@@ -82,16 +83,18 @@ export default function ScanScreen() {
         setPhase('preview');
       }
     } catch {
-      Alert.alert('Capture failed', 'Could not take a photo — try again.');
+      alertDialog('Capture failed', 'Could not take a photo — try again.');
     }
   };
 
   const pickFromLibrary = async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('Photo access needed', 'Allow photo library access in Settings.');
-        return;
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          alertDialog('Photo access needed', 'Allow photo library access in Settings.');
+          return;
+        }
       }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
@@ -105,7 +108,7 @@ export default function ScanScreen() {
         [...prev, ...result.assets.map((a) => a.uri)].slice(0, MAX_IMAGES),
       );
     } catch {
-      Alert.alert('Could not open photos');
+      alertDialog('Could not open photos');
     }
   };
 
@@ -117,21 +120,28 @@ export default function ScanScreen() {
     setPhase('camera');
   };
 
-  const analyze = async () => {
-    if (images.length === 0) return;
+  const analyzeImages = async (uris: string[]) => {
+    if (uris.length === 0) return;
     if (!recognizer.simulated) {
       const consent = await ensureAiConsent();
       if (!consent) return;
     }
     setPhase('analyzing');
     try {
-      const found = await recognizer.detect(images);
+      const found = await recognizer.detect(uris);
       setDetections(found.map((d) => ({ ...d, included: true })));
       setPhase('review');
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Recognition failed — try again.');
       setPhase('error');
     }
+  };
+
+  const analyze = () => analyzeImages(images);
+
+  const runSampleScan = () => {
+    setSource('library');
+    void analyzeImages(['demo://sample-fridge']);
   };
 
   const confirm = () => {
@@ -164,7 +174,32 @@ export default function ScanScreen() {
       {phase === 'camera' && (
         <Card style={styles.cameraCard}>
           <View style={styles.viewfinder}>
-            {permission?.granted ? (
+            {Platform.OS === 'web' ? (
+              <View style={styles.noCamera}>
+                <Ionicons name="cloud-upload-outline" size={44} color={Brand.green300} />
+                <Text style={styles.noCameraText}>
+                  Upload fridge photos from your device
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <Button
+                    title="Choose photos"
+                    variant="soft"
+                    icon="images-outline"
+                    compact
+                    onPress={pickFromLibrary}
+                  />
+                  {recognizer.simulated && (
+                    <Button
+                      title="Try sample scan"
+                      variant="primary"
+                      icon="sparkles"
+                      compact
+                      onPress={runSampleScan}
+                    />
+                  )}
+                </View>
+              </View>
+            ) : permission?.granted ? (
               <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="back" />
             ) : (
               <View style={styles.noCamera}>
