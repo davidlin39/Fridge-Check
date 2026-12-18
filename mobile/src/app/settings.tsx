@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState } from 'react';
 
 import { Card } from '@/components/ui/card';
 import { Brand, Spacing } from '@/constants/theme';
+import { alertDialog, confirmDialog } from '@/lib/dialogs';
 import {
   cancelAllNotifications,
   requestNotificationPermission,
@@ -20,7 +21,7 @@ export default function SettingsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { state, resetData, setPredictionPrefs } = useAppStore();
-  const { email, displayName, signOut, deleteAccount } = useAuth();
+  const { email, displayName, isGuest, signOut, deleteAccount } = useAuth();
   const [reminders, setReminders] = useState(true);
   const [weeklyDigest, setWeeklyDigest] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -41,54 +42,52 @@ export default function SettingsScreen() {
     if (granted) {
       setPred({ notificationsEnabled: true });
     } else {
-      Alert.alert(
+      alertDialog(
         'Notifications unavailable',
         'Permission was not granted. Predictions still work — you can re-enable this later in system settings.',
       );
     }
   };
 
-  const confirmReset = () =>
-    Alert.alert('Reset demo data', 'This restores the sample inventory and list.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Reset', style: 'destructive', onPress: resetData },
-    ]);
+  const confirmReset = async () => {
+    const ok = await confirmDialog(
+      'Reset demo data',
+      'This restores the sample inventory and list.',
+      { confirmLabel: 'Reset', destructive: true },
+    );
+    if (ok) resetData();
+  };
 
-  const confirmSignOut = () =>
-    Alert.alert('Sign out', 'Your data stays safe in the cloud.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out',
-        onPress: () => void signOut().catch(() => {}),
-      },
-    ]);
+  const confirmSignOut = async () => {
+    const ok = await confirmDialog(
+      isGuest ? 'Exit demo' : 'Sign out',
+      isGuest
+        ? 'Return to the sign-in screen?'
+        : 'Your data stays safe in the cloud.',
+      { confirmLabel: isGuest ? 'Exit demo' : 'Sign out' },
+    );
+    if (ok) void signOut().catch(() => {});
+  };
 
-  const confirmDelete = () =>
-    Alert.alert(
+  const confirmDelete = async () => {
+    const ok = await confirmDialog(
       'Delete account',
       'This permanently deletes your account and all cloud data. This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () =>
-            void (async () => {
-              setBusy(true);
-              try {
-                await deleteAccount();
-              } catch (err) {
-                Alert.alert(
-                  'Could not delete account',
-                  err instanceof Error ? err.message : 'Please try again.',
-                );
-              } finally {
-                setBusy(false);
-              }
-            })(),
-        },
-      ],
+      { confirmLabel: 'Delete', destructive: true },
     );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await deleteAccount();
+    } catch (err) {
+      alertDialog(
+        'Could not delete account',
+        err instanceof Error ? err.message : 'Please try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top + Spacing.two }]}>
@@ -296,31 +295,37 @@ export default function SettingsScreen() {
         <Card style={styles.group}>
           <Pressable
             accessibilityRole="button"
-            onPress={confirmSignOut}
+            onPress={() => void confirmSignOut()}
             style={styles.row}
             disabled={busy}>
             <Ionicons name="log-out-outline" size={20} color={Brand.green700} />
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>Sign out</Text>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>
+                {isGuest ? 'Exit demo' : 'Sign out'}
+              </Text>
               <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
-                {email}
+                {isGuest ? 'Guest demo mode · local storage only' : email}
               </Text>
             </View>
           </Pressable>
-          <View style={[styles.divider, { backgroundColor: theme.border }]} />
-          <Pressable
-            accessibilityRole="button"
-            onPress={confirmDelete}
-            style={styles.row}
-            disabled={busy}>
-            <Ionicons name="trash-outline" size={20} color={Brand.red} />
-            <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: Brand.red }]}>Delete account</Text>
-              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
-                Permanently remove your account and data
-              </Text>
-            </View>
-          </Pressable>
+          {!isGuest && (
+            <>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void confirmDelete()}
+                style={styles.row}
+                disabled={busy}>
+                <Ionicons name="trash-outline" size={20} color={Brand.red} />
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowTitle, { color: Brand.red }]}>Delete account</Text>
+                  <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                    Permanently remove your account and data
+                  </Text>
+                </View>
+              </Pressable>
+            </>
+          )}
         </Card>
 
         <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>ABOUT</Text>

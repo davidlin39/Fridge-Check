@@ -17,8 +17,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -52,6 +52,7 @@ import {
 } from '@/domain/planner';
 import { toDraft } from '@/domain/shoppingList';
 import { ensureAiConsent } from '@/lib/consent';
+import { alertDialog } from '@/lib/dialogs';
 import { ApiError } from '@/lib/api';
 import { recentRecipes, recordView } from '@/lib/recents';
 import { recognizer } from '@/services/recognition';
@@ -140,7 +141,7 @@ export default function MealsScreen() {
       return;
     }
     // Not in the catalog — generate with AI.
-    if (!(await ensureAiConsent())) return;
+    if (!recognizer.simulated && !(await ensureAiConsent())) return;
     setGenerating(true);
     lastQuery.current = q;
     try {
@@ -173,10 +174,12 @@ export default function MealsScreen() {
 
   const uploadRecipe = async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('Photo access needed', 'Allow photo library access in Settings.');
-        return;
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          alertDialog('Photo access needed', 'Allow photo library access in Settings.');
+          return;
+        }
       }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
@@ -206,7 +209,7 @@ export default function MealsScreen() {
         setImporting(false);
       }
     } catch {
-      Alert.alert('Could not open photos');
+      alertDialog('Could not open photos');
     }
   };
 

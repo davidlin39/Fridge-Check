@@ -4,7 +4,8 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Alert } from 'react-native';
+
+import { confirmDialog } from '@/lib/dialogs';
 
 const KEY = 'fridgecheck/ai-consent/v1';
 
@@ -35,23 +36,13 @@ async function setAiConsent(value: boolean) {
  */
 export async function ensureAiConsent(): Promise<boolean> {
   if (await hasAiConsent()) return true;
-  return new Promise((resolve) => {
-    Alert.alert(
-      'Send photos for AI recognition?',
-      'Your photos are sent to the Fridge Check backend, which uses OpenAI vision to identify items. Images are not stored.',
-      [
-        {
-          text: 'Not now',
-          style: 'cancel',
-          onPress: () => resolve(false),
-        },
-        {
-          text: 'Agree & continue',
-          onPress: () => {
-            void setAiConsent(true).then(() => resolve(true));
-          },
-        },
-      ],
-    );
-  });
+  const agreed = await confirmDialog(
+    'Send photos for AI recognition?',
+    'Your photos are sent to the Fridge Check backend, which uses OpenAI vision to identify items. Images are not stored.',
+    { cancelLabel: 'Not now', confirmLabel: 'Agree & continue' },
+  );
+  if (agreed) {
+    await setAiConsent(true);
+  }
+  return agreed;
 }

@@ -37,7 +37,7 @@ export class ApiError extends Error {
 }
 
 export function apiBaseUrl(): string {
-  const configured = process.env.EXPO_PUBLIC_API_URL;
+  const configured = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
   if (configured) {
     // Production builds must talk to the deployed backend over HTTPS —
     // never silently downgrade to http or a local address.
@@ -57,14 +57,36 @@ export function apiBaseUrl(): string {
   return `http://${host ?? 'localhost'}:8000`;
 }
 
+const isBrowserWeb = (): boolean =>
+  typeof document !== 'undefined' && typeof Blob !== 'undefined';
+
 /** Downscales + re-encodes an image as JPEG for upload. */
-async function compressForUpload(uri: string): Promise<{ uri: string; name: string; type: string }> {
-  const result = await manipulateAsync(
-    uri,
-    [{ resize: { width: MAX_UPLOAD_DIM } }],
-    { compress: JPEG_QUALITY, format: SaveFormat.JPEG },
-  );
-  return { uri: result.uri, name: 'scan.jpg', type: 'image/jpeg' };
+async function compressForUpload(
+  uri: string,
+): Promise<{ uri: string; name: string; type: string }> {
+  try {
+    const result = await manipulateAsync(
+      uri,
+      [{ resize: { width: MAX_UPLOAD_DIM } }],
+      { compress: JPEG_QUALITY, format: SaveFormat.JPEG },
+    );
+    return { uri: result.uri, name: 'scan.jpg', type: 'image/jpeg' };
+  } catch {
+    // Fall back to the original image URI if client-side resizing fails
+    // (the backend also validates, downscales, and re-encodes to JPEG).
+    return { uri, name: 'scan.jpg', type: 'image/jpeg' };
+  }
+}
+
+async function appendImageToForm(form: FormData, uri: string): Promise<void> {
+  const prepared = await compressForUpload(uri);
+  if (isBrowserWeb()) {
+    const res = await fetch(prepared.uri);
+    const blob = await res.blob();
+    form.append('images', blob, prepared.name);
+  } else {
+    form.append('images', prepared as unknown as Blob);
+  }
 }
 
 /** In-flight request dedupe — a double tap shares one request. */
@@ -89,9 +111,12 @@ async function postImagesRaw<T>(path: string, imageUris: string[]): Promise<T> {
   }
 
   const form = new FormData();
-  for (const uri of imageUris) {
-    const prepared = await compressForUpload(uri);
-    form.append('images', prepared as unknown as Blob);
+  try {
+    for (const uri of imageUris) {
+      await appendImageToForm(form, uri);
+    }
+  } catch {
+    throw new ApiError('Could not prepare the selected image for upload.');
   }
 
   const controller = new AbortController();

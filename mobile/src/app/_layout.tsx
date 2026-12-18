@@ -15,21 +15,26 @@ import { AuthProvider, useAuth } from '@/store/AuthContext';
 
 /** Redirects between the auth stack and the app when the session changes. */
 function useProtectedRoute() {
-  const { session, loading } = useAuth();
+  const { session, isGuest, loading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
   useEffect(() => {
     if (loading) return;
+    const authenticated = Boolean(session) || isGuest;
     // `(auth)` holds the sign-in stack; `auth/callback` is the deep-link
     // landing route and must not be redirected mid-processing.
     const inAuthGroup = segments[0] === '(auth)' || segments[0] === 'auth';
-    if (!session && !inAuthGroup) {
+    if (!authenticated && !inAuthGroup) {
       router.replace('/sign-in');
-    } else if (session && inAuthGroup && segments[1] !== 'reset-password') {
+    } else if (
+      authenticated &&
+      inAuthGroup &&
+      (segments as string[])[1] !== 'reset-password'
+    ) {
       router.replace('/');
     }
-  }, [session, loading, segments, router]);
+  }, [session, isGuest, loading, segments, router]);
 }
 
 function RootNavigator() {

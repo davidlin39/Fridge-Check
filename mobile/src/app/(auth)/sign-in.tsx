@@ -67,7 +67,7 @@ export default function SignInScreen() {
             {mode === 'sign-in' ? 'Welcome back.' : 'Create your account.'}
           </Text>
 
-          {!auth.configured && (
+          {!auth.configured && Platform.OS !== 'web' && (
             <View style={styles.errorCard}>
               <Text style={styles.errorText}>
                 Supabase is not configured — set EXPO_PUBLIC_SUPABASE_URL and
@@ -136,6 +136,17 @@ export default function SignInScreen() {
             )}
           </Pressable>
 
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => auth.enterGuestMode()}
+            style={({ pressed }) => [styles.demoCta, pressed && { opacity: 0.85 }]}>
+            <Ionicons name="sparkles-outline" size={18} color={Brand.green900} />
+            <Text style={styles.demoCtaText}>Try interactive demo</Text>
+          </Pressable>
+          <Text style={styles.demoHint}>
+            Explore a stocked fridge, AI scan demo, and meal planner with no account.
+          </Text>
+
           <Link href="/forgot-password" style={styles.link}>
             Forgot your password?
           </Link>
@@ -148,7 +159,14 @@ export default function SignInScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Brand.cream },
   flex: { flex: 1 },
-  inner: { flex: 1, padding: 28, justifyContent: 'center' },
+  inner: {
+    flex: 1,
+    padding: 28,
+    justifyContent: 'center',
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+  },
   mark: {
     width: 72,
     height: 72,
@@ -208,6 +226,23 @@ const styles = StyleSheet.create({
   },
   ctaBusy: { opacity: 0.7 },
   ctaText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  demoCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Brand.green100,
+    borderRadius: 14,
+    paddingVertical: 14,
+    marginTop: 12,
+  },
+  demoCtaText: { color: Brand.green900, fontSize: 15, fontWeight: '700' },
+  demoHint: {
+    fontSize: 12,
+    color: '#5F6B63',
+    textAlign: 'center',
+    marginTop: 8,
+  },
   link: {
     color: Brand.green700,
     fontSize: 14,
