@@ -28,7 +28,7 @@ services:
       # Comma-separated browser origins (e.g. a hosted web build).
       # Leave empty to allow no browser origins — native apps still work.
       - key: ALLOWED_ORIGINS
-        value: ""
+        value: "https://fridge-check-15qf.vercel.app"
       # Secrets — enter in the Render dashboard, never commit.
       - key: OPENAI_API_KEY
         sync: false
