@@ -30,6 +30,12 @@ export default function SignInScreen() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const submit = async () => {
+    if (!auth.configured) {
+      setError(
+        'Account sign-in is not configured on this deployment (missing EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY). Tap "Try interactive demo" below to explore without an account.',
+      );
+      return;
+    }
     if (!email.trim() || !password) {
       setError('Enter your email and password.');
       return;
