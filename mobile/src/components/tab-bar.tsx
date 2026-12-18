@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from 'expo-router/tabs';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Brand, Radius } from '@/constants/theme';
+import { Brand, MaxContentWidth, Radius } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
 
@@ -22,14 +22,21 @@ export function TabBar({ state, descriptors, emitter, navigateToTab, insets }: B
 
   return (
     <View
+      pointerEvents="box-none"
       style={[
-        styles.bar,
+        styles.wrapper,
         {
-          backgroundColor: theme.card,
-          borderColor: theme.border,
           bottom: Math.max(insets.bottom, 10) + 6,
         },
       ]}>
+      <View
+        style={[
+          styles.bar,
+          {
+            backgroundColor: theme.card,
+            borderColor: theme.border,
+          },
+        ]}>
       {state.routes.map((route, index) => {
         const options = descriptors[route.key].options;
         const label =
@@ -93,6 +100,7 @@ export function TabBar({ state, descriptors, emitter, navigateToTab, insets }: B
               )}
             </View>
             <Text
+              numberOfLines={1}
               style={[
                 styles.label,
                 { color: focused ? Brand.green900 : theme.textSecondary },
@@ -102,22 +110,29 @@ export function TabBar({ state, descriptors, emitter, navigateToTab, insets }: B
           </Pressable>
         );
       })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: {
+  wrapper: {
     position: 'absolute',
-    left: 14,
-    right: 14,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
+  bar: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
+    justifyContent: 'space-between',
     borderRadius: Radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     paddingVertical: 8,
-    paddingHorizontal: 6,
+    paddingHorizontal: 10,
     shadowColor: '#185C45',
     shadowOpacity: 0.14,
     shadowRadius: 20,
@@ -125,11 +140,13 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   tab: {
+    flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-    minWidth: 58,
     paddingVertical: 4,
+    paddingHorizontal: 2,
   },
   label: {
     fontSize: 10.5,
@@ -154,9 +171,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scanWrap: {
+    width: 64,
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 64,
   },
   scanBtn: {
     width: 56,
