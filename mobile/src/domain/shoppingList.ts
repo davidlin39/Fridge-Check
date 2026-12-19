@@ -5,6 +5,7 @@
 
 import { CATEGORY_ORDER } from './categories';
 import { normalizeName } from './inventory';
+import { normalizeIngredient } from './personalization';
 import type { Category, ShoppingListItem, ShoppingSource, Unit } from './types';
 
 export type ListDraft = Pick<
@@ -131,6 +132,13 @@ export function groupByCategory(
 export function namesOnList(list: ShoppingListItem[]): Set<string> {
   return new Set(
     list.filter((it) => !it.checked).map((it) => normalizeName(it.name)),
+  );
+}
+
+/** Normalized ingredient keys on the unchecked list (plural-tolerant). */
+export function ingredientKeysOnList(list: ShoppingListItem[]): Set<string> {
+  return new Set(
+    list.filter((it) => !it.checked).map((it) => normalizeIngredient(it.name)),
   );
 }
 
