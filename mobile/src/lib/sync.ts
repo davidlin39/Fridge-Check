@@ -10,6 +10,7 @@
 
 import * as Crypto from 'expo-crypto';
 
+import { normalizeSavedStoresSelection } from '@/domain/stores';
 import type { AppState } from '@/lib/app-state';
 import {
   consumptionFromRow,
@@ -87,7 +88,9 @@ export async function loadRemoteState(): Promise<AppState> {
     inventoryEvents: (events.data ?? []).map(eventFromRow),
     predictionPrefs: predPrefs.data ? predPrefsFromRow(predPrefs.data) : DEFAULT_PREDICTION_PREFS,
     predictionSnapshots: (snaps.data ?? []).map(snapshotFromRow),
-    savedStores: stores.error ? [] : (stores.data ?? []).map(storeFromRow),
+    savedStores: stores.error
+      ? []
+      : normalizeSavedStoresSelection((stores.data ?? []).map(storeFromRow)),
   };
 }
 
@@ -161,6 +164,21 @@ export async function pushCollection(
   try {
     if (items.length) {
       const rows = items.map((it) => spec.toRow(userId, it as never));
+      // For saved_stores, ensure at most one row is selected remotely (clearing
+      // any store selected on another device) before upserting so the partial
+      // unique index `saved_stores_one_selected_idx` is never violated.
+      if (collection === 'stores') {
+        const selectedRow = rows.find((r) => r.selected === true);
+        if (selectedRow && typeof selectedRow.id === 'string') {
+          const { error: clearErr } = await supabase
+            .from(spec.table)
+            .update({ selected: false })
+            .eq('user_id', userId)
+            .eq('selected', true)
+            .neq('id', selectedRow.id);
+          if (clearErr) throw new Error(clearErr.message);
+        }
+      }
       const { error } = await supabase
         .from(spec.table)
         .upsert(rows, { onConflict: 'id' });

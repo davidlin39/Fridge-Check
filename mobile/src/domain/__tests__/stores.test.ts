@@ -8,13 +8,17 @@ import {
   formatDistanceMiles,
   haversineMiles,
   isSameStore,
+  mergeOfflineSavedStores,
   milesToMeters,
+  normalizeSavedStoresSelection,
+  normalizeStoreText,
   processDiscoveredStores,
   selectSavedStore,
   setSavedStoreLabel,
   toggleFavoriteSavedStore,
   upsertSavedStore,
 } from '@/domain/stores';
+import { emptyState, preserveSavedStoresOnReset } from '@/lib/app-state';
 import type { Coordinates, DiscoveredStore, SavedStore } from '@/domain/types';
 
 const CORNELL: Coordinates = { latitude: 42.4534, longitude: -76.4735 };
@@ -298,9 +302,15 @@ describe('navigation URLs', () => {
     expect(url).toContain('q=Trader%20Joe');
   });
 
-  it('builds geo: URL on Android for installed maps apps', () => {
-    const url = buildDirectionsUrl(store, 'android');
-    expect(url).toContain('geo:42.44,-76.5?q=42.44,-76.5');
+  it('builds Google Maps universal directions URL on Android (coords & address-only)', () => {
+    const withCoords = buildDirectionsUrl(store, 'android');
+    expect(withCoords).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=42.44%2C-76.5',
+    );
+    const addrOnly = buildDirectionsUrl({ name: 'Aldi', address: '12 Elm St' }, 'android');
+    expect(addrOnly).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=Aldi%2C%2012%20Elm%20St',
+    );
   });
 
   it('builds fallback address URL when coordinates are absent', () => {
@@ -312,5 +322,115 @@ describe('navigation URLs', () => {
   it('builds Maps search URL for platform fallback', () => {
     expect(buildMapsSearchUrl('grocery store', CORNELL, 'ios')).toContain('maps://?q=');
     expect(buildMapsSearchUrl('grocery store', CORNELL, 'android')).toContain('geo:42.4534,-76.4735?q=');
+  });
+});
+
+describe('non-Latin names, multi-device selection, offline merge, and demo reset', () => {
+  it('preserves non-Latin and accented store names in normalization, dedupe, and query search', () => {
+    expect(normalizeStoreText('イオン スーパー')).toBe('イオン スーパー');
+    expect(normalizeStoreText('Marché Bio!')).toBe('marché bio');
+
+    const raw = [
+      {
+        id: 'jp-1',
+        name: 'イオン',
+        address: '東京都渋谷区',
+        latitude: CORNELL.latitude + 0.01,
+        longitude: CORNELL.longitude,
+        provider: 'apple-mapkit' as const,
+      },
+      {
+        id: 'jp-2',
+        name: 'マルエツ',
+        address: '東京都新宿区',
+        latitude: CORNELL.latitude + 0.02,
+        longitude: CORNELL.longitude,
+        provider: 'apple-mapkit' as const,
+      },
+    ];
+    const all = processDiscoveredStores(raw, { origin: CORNELL, maxMiles: 5 });
+    expect(all.map((s) => s.name)).toEqual(['イオン', 'マルエツ']);
+
+    const filtered = processDiscoveredStores(raw, {
+      origin: CORNELL,
+      maxMiles: 5,
+      query: 'イオン',
+    });
+    expect(filtered.map((s) => s.name)).toEqual(['イオン']);
+  });
+
+  it('normalizes conflicting multi-device selections to the most recently updated store', () => {
+    const stores: SavedStore[] = [
+      {
+        id: 'older',
+        name: 'Aldi',
+        provider: 'manual',
+        favorite: false,
+        selected: true,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      },
+      {
+        id: 'newer',
+        name: 'Wegmans',
+        provider: 'manual',
+        favorite: false,
+        selected: true,
+        createdAt: '2026-12-18T11:00:00.000Z',
+        updatedAt: '2026-12-18T12:00:00.000Z',
+      },
+    ];
+    const normalized = normalizeSavedStoresSelection(stores);
+    expect(normalized.filter((s) => s.selected).map((s) => s.id)).toEqual(['newer']);
+  });
+
+  it('merges offline-added stores into remote state without losing edits', () => {
+    const remote: SavedStore[] = [
+      {
+        id: 'r1',
+        name: 'Wegmans',
+        provider: 'manual',
+        favorite: false,
+        selected: true,
+        createdAt: '2026-12-18T09:00:00.000Z',
+        updatedAt: '2026-12-18T09:00:00.000Z',
+      },
+    ];
+    const local: SavedStore[] = [
+      ...remote,
+      {
+        id: 'l1',
+        name: 'Aldi',
+        label: 'Offline add',
+        provider: 'manual',
+        favorite: true,
+        selected: true,
+        createdAt: '2026-12-18T13:00:00.000Z',
+        updatedAt: '2026-12-18T13:00:00.000Z',
+      },
+    ];
+    const merged = mergeOfflineSavedStores(remote, local);
+    expect(merged.map((s) => s.name)).toContain('Aldi');
+    expect(merged.map((s) => s.name)).toContain('Wegmans');
+    expect(merged.filter((s) => s.selected).map((s) => s.name)).toEqual(['Aldi']);
+  });
+
+  it('preserves savedStores and active selection when resetting demo data', () => {
+    const saved: SavedStore[] = [
+      {
+        id: 's1',
+        name: "Trader Joe's",
+        label: 'Weekly run',
+        provider: 'manual',
+        favorite: true,
+        selected: true,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      },
+    ];
+    const current = { ...emptyState(), savedStores: saved };
+    const seed = emptyState();
+    const afterReset = preserveSavedStoresOnReset(current, seed);
+    expect(afterReset.savedStores).toEqual(saved);
   });
 });

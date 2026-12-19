@@ -75,3 +75,14 @@ export function isEmptyState(state: Partial<AppState> | null | undefined): boole
     (state.savedStores?.length ?? 0) === 0
   );
 }
+
+/**
+ * Resets sample inventory/list/demo collections while preserving the user's
+ * saved grocery stores and their active selection.
+ */
+export function preserveSavedStoresOnReset(current: AppState, seed: AppState): AppState {
+  return {
+    ...seed,
+    savedStores: current.savedStores ?? [],
+  };
+}

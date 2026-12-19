@@ -25,6 +25,7 @@ public class AppleMapKitSearchModule: Module {
       request.naturalLanguageQuery = trimmed.isEmpty ? "grocery store supermarket" : trimmed
       request.region = region
       request.resultTypes = .pointOfInterest
+      request.pointOfInterestFilter = MKPointOfInterestFilter(including: [.foodMarket, .bakery])
 
       let search = MKLocalSearch(request: request)
       let response = try await search.start()

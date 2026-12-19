@@ -63,8 +63,9 @@ export function formatDistanceMiles(miles: number | null): string {
 
 export function normalizeStoreText(text?: string): string {
   return (text ?? '')
+    .normalize('NFKC')
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -301,6 +302,40 @@ export function setSavedStoreLabel(
 }
 
 /**
+ * Ensures at most one saved store is marked `selected`, keeping the most
+ * recently updated selection when conflicting rows exist across devices.
+ */
+export function normalizeSavedStoresSelection(stores: SavedStore[]): SavedStore[] {
+  const selected = stores.filter((s) => s.selected);
+  if (selected.length <= 1) return stores;
+  const winner = selected.reduce((best, cur) =>
+    cur.updatedAt.localeCompare(best.updatedAt) > 0 ? cur : best,
+  );
+  return stores.map((s) => (s.selected && s.id !== winner.id ? { ...s, selected: false } : s));
+}
+
+/**
+ * Merges locally cached/offline saved stores into remote stores when
+ * reconnecting so offline edits are never silently discarded.
+ */
+export function mergeOfflineSavedStores(
+  remote: SavedStore[],
+  local: SavedStore[],
+): SavedStore[] {
+  if (!local.length) return normalizeSavedStoresSelection(remote);
+  const merged = [...remote];
+  for (const loc of local) {
+    const idx = merged.findIndex((r) => r.id === loc.id || isSameStore(r, loc));
+    if (idx === -1) {
+      merged.unshift(loc);
+    } else if (loc.updatedAt.localeCompare(merged[idx].updatedAt) > 0) {
+      merged[idx] = { ...merged[idx], ...loc, id: merged[idx].id };
+    }
+  }
+  return normalizeSavedStoresSelection(merged);
+}
+
+/**
  * Builds a directions URL that opens Apple Maps on iOS, the native Maps app
  * via `geo:` on Android, and a web Maps link on Web.
  */
@@ -324,10 +359,10 @@ export function buildDirectionsUrl(
   }
 
   if (platform === 'android') {
-    if (hasCoords) {
-      return `geo:${store.latitude},${store.longitude}?q=${store.latitude},${store.longitude}(${encodeURIComponent(store.name)})`;
-    }
-    return `geo:0,0?q=${encodedDest}`;
+    const destination = hasCoords
+      ? encodeURIComponent(`${store.latitude},${store.longitude}`)
+      : encodedDest;
+    return `https://www.google.com/maps/dir/?api=1&destination=${destination}`;
   }
 
   if (hasCoords) {
