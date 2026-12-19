@@ -132,6 +132,10 @@ export interface Purchase {
   storeId?: string;
   /** Optional shopping trip record linking this checkout batch. */
   shoppingTripId?: string;
+  /** Optional unit price recorded from a receipt scan. */
+  unitPrice?: number;
+  /** Optional receipt fingerprint for idempotent duplicate prevention. */
+  receiptFingerprint?: string;
   purchasedAt: string;
 }
 
@@ -313,4 +317,85 @@ export interface StorePreferences {
   primaryStoreId?: string;
   personalizationEnabled: boolean;
   maxDistanceMiles: StoreDistanceMiles;
+}
+
+// ── On-device grocery receipt scanning ─────────────────────────────────
+
+export type ReceiptCurrency = 'USD' | 'CAD' | 'EUR' | 'GBP';
+
+export interface ParsedReceiptDiscount {
+  label: string;
+  /** Positive dollar amount saved (e.g. 1.50 for -$1.50). */
+  amount: number;
+}
+
+export interface ParsedReceiptItem {
+  id: string;
+  /** Original OCR line label before abbreviation expansion. */
+  rawName: string;
+  /** Normalized human-friendly grocery name. */
+  name: string;
+  category: Category;
+  /** Count of units (e.g. 2 for "2 @ $3.50"); undefined when not printed. */
+  quantity?: number;
+  /** Weight in lbs for weighted produce (e.g. 1.85 lb). */
+  weightLb?: number;
+  /** Price per single unit or per lb when present on receipt. */
+  unitPrice?: number;
+  /** Extended line total as printed on receipt (negative for refunds). */
+  lineTotal?: number;
+  /** True when the line represents a refund or return. */
+  isRefund?: boolean;
+  /** True when likely non-grocery (bag fee, household paper, detergent, deposit). */
+  isNonGrocery?: boolean;
+  /** True if the name was expanded from an abbreviation dictionary or learned map. */
+  expandedFromAbbrev?: boolean;
+}
+
+export interface ReceiptTotalDiscrepancy {
+  hasDiscrepancy: boolean;
+  itemsSum: number;
+  discountsSum: number;
+  computedSubtotal: number;
+  computedTotal: number;
+  printedSubtotal?: number;
+  printedTotal?: number;
+  /** Signed difference: computedTotal - printedTotal (or computedSubtotal - printedSubtotal). */
+  delta: number;
+  message?: string;
+}
+
+export interface ParsedReceipt {
+  storeName?: string;
+  storeAddress?: string;
+  /** Normalized YYYY-MM-DD transaction date when detected. */
+  transactionDate?: string;
+  currency: ReceiptCurrency;
+  items: ParsedReceiptItem[];
+  discounts: ParsedReceiptDiscount[];
+  subtotal?: number;
+  tax?: number;
+  total?: number;
+  discrepancy: ReceiptTotalDiscrepancy;
+  /** Deterministic fingerprint for duplicate receipt detection. */
+  fingerprint: string;
+  /** Number of sensitive lines stripped by the privacy redactor. */
+  redactedLineCount: number;
+}
+
+export interface PriceHistoryEntry {
+  id: string;
+  itemName: string;
+  normalizedName: string;
+  category: Category;
+  unitPrice: number;
+  currency: ReceiptCurrency;
+  storeId?: string;
+  storeName?: string;
+  recordedAt: string;
+}
+
+export interface ReceiptImageQuality {
+  valid: boolean;
+  warnings: string[];
 }

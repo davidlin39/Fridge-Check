@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -165,10 +166,21 @@ export default function ScanScreen() {
     <Screen
       header={
         <View style={styles.header}>
-          <Text style={[styles.title, { color: theme.text }]}>Scan</Text>
-          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-            Point the camera at your shelves — we&apos;ll do the rest.
-          </Text>
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: theme.text }]}>Scan</Text>
+              <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+                Point the camera at your shelves — or scan a grocery receipt on-device.
+              </Text>
+            </View>
+            <Button
+              title="Scan Receipt"
+              variant="soft"
+              icon="receipt-outline"
+              compact
+              onPress={() => router.push('/scan-receipt')}
+            />
+          </View>
         </View>
       }>
       {phase === 'camera' && (
@@ -471,6 +483,12 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
     paddingBottom: Spacing.two,
     gap: 2,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
   },
   title: {
     fontSize: 28,

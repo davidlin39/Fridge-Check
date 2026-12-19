@@ -82,6 +82,35 @@ saved/favorite stores, and a one-tap **Browse in Maps / Directions** handoff to
 the platform's installed Maps app. Location permission is foreground-only and
 requested only when the user taps **Use current location**.
 
+## On-Device Grocery Receipt Scanning (Development Build & Expo Go Fallback)
+
+Receipt text recognition runs 100% on-device via the local Expo module in
+`modules/on-device-ocr/` with **zero per-scan AI/OCR API charges** (receipt
+images are never sent to OpenAI, Google Cloud Vision, AWS Textract, or any
+external service, and are discarded by default after scanning):
+
+- **iOS:** Apple's native Vision framework (`VNRecognizeTextRequest`, `.accurate`).
+- **Android:** Bundled on-device Google ML Kit Text Recognition (`com.google.mlkit:text-recognition:16.0.1`).
+
+Because Expo Go does not include custom local native modules, on-device OCR
+requires a development build:
+
+```bash
+cd mobile
+# Local iOS or Android development build
+npx expo run:ios
+npx expo run:android
+
+# Or cloud development builds with EAS
+npx eas-cli@latest build --profile development --platform ios
+npx eas-cli@latest build --profile development --platform android
+```
+
+**Graceful fallback (Expo Go & Web):** When on-device OCR is unavailable, the
+**Scan Receipt** flow automatically falls back to manual receipt entry and
+pasted receipt text parsing using the same deterministic local TypeScript
+parser, abbreviation learner, privacy redactor, and confirmation workflow.
+
 ## Checks
 
 ```bash
