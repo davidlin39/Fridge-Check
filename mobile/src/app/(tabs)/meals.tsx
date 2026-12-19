@@ -28,13 +28,21 @@ import {
 
 import { CategoryIcon } from '@/components/category-icon';
 import { CookConfirm } from '@/components/cook-confirm';
+import { PlanPicker } from '@/components/plan-picker';
+import { RecipeInstructions } from '@/components/recipe-instructions';
+import { WeeklyPlanner } from '@/components/weekly-planner';
 import { Screen } from '@/components/screen';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { mealImage } from '@/data/food-images';
 import { UNIT_LABELS } from '@/domain/categories';
-import { mealAvailability, displayQty, type Availability } from '@/domain/matching';
+import {
+  displayQty,
+  ingredientKey,
+  mealAvailability,
+  type Availability,
+} from '@/domain/matching';
 import {
   MEAL_CATALOG,
   resolveMeal,
@@ -43,21 +51,18 @@ import {
 import {
   DAY_LABELS,
   FILTER_LABELS,
-  MEAL_SLOTS,
   mealTotalMinutes,
-  planForWeek,
   rankCookable,
-  weekStartMonday,
   type CookableFilter,
 } from '@/domain/planner';
-import { toDraft } from '@/domain/shoppingList';
+import { ingredientKeysOnList, toDraft } from '@/domain/shoppingList';
 import { ensureAiConsent } from '@/lib/consent';
 import { alertDialog } from '@/lib/dialogs';
 import { ApiError } from '@/lib/api';
 import { recentRecipes, recordView } from '@/lib/recents';
 import { recognizer } from '@/services/recognition';
 import { cachedRecipes, generateRecipe } from '@/services/recipes';
-import type { Meal, MealSlot } from '@/domain/types';
+import type { Meal, MealPlan, MealSlot } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
@@ -93,6 +98,7 @@ export default function MealsScreen() {
     saveRecipe,
     removeRecipe,
     planMeal,
+    removePlannedMeal,
     cookMealNow,
   } = useAppStore();
   const params = useLocalSearchParams<{ dish?: string }>();
@@ -218,7 +224,17 @@ export default function MealsScreen() {
     () => (scaled ? mealAvailability(scaled.ingredients, state.inventory) : []),
     [scaled, state.inventory],
   );
+  const onListKeys = useMemo(
+    () => ingredientKeysOnList(state.shoppingList),
+    [state.shoppingList],
+  );
   const missingRows = rows.filter((r) => r.status === 'missing' || r.status === 'partial');
+  const toAddRows = missingRows.filter(
+    (r) =>
+      r.missing !== null &&
+      r.missing > 0 &&
+      !onListKeys.has(ingredientKey(r.ingredient.name)),
+  );
   const isSaved = Boolean(
     meal && state.savedRecipes.some((m) => m.name.toLowerCase() === meal.name.toLowerCase()),
   );
@@ -238,26 +254,24 @@ export default function MealsScreen() {
     [cookablePool, state.inventory, state.dietary, filter],
   );
 
-  const weekStart = weekStartMonday(new Date());
-  const thisWeek = planForWeek(state.mealPlans, weekStart);
-  const weekCount = thisWeek?.entries.length ?? 0;
-
   const addMissing = () => {
     if (!scaled) return;
-    const drafts = missingRows
-      .filter((r) => r.missing !== null && r.missing > 0)
-      .map((r) =>
-        toDraft(
-          r.ingredient.name,
-          r.ingredient.category,
-          displayQty(r.missing!),
-          r.ingredient.unit,
-          'meal',
-          `For ${scaled.name}`,
-        ),
-      );
+    const drafts = toAddRows.map((r) =>
+      toDraft(
+        r.ingredient.name,
+        r.ingredient.category,
+        displayQty(r.missing!),
+        r.ingredient.unit,
+        'meal',
+        `For ${scaled.name}`,
+      ),
+    );
     if (drafts.length === 0) {
-      setNotice('Nothing concretely missing — check the "confirm" rows.');
+      setNotice(
+        missingRows.some((r) => r.missing !== null && r.missing > 0)
+          ? 'All missing ingredients are already on your shopping list.'
+          : 'Nothing concretely missing — check the "confirm" rows.',
+      );
       return;
     }
     addListItems(drafts);
@@ -277,7 +291,12 @@ export default function MealsScreen() {
               <Pressable
                 key={t.key}
                 accessibilityRole="button"
-                onPress={() => setTab(t.key)}
+                onPress={() => {
+                  setTab(t.key);
+                  setMeal(null);
+                  setConfirmCook(false);
+                  setPlanPicker(false);
+                }}
                 style={[styles.segment, tab === t.key && styles.segmentActive]}>
                 <Text style={[styles.segmentText, tab === t.key && styles.segmentTextActive]}>
                   {t.label}
@@ -316,6 +335,9 @@ export default function MealsScreen() {
             setServings={setServings}
             rows={rows}
             missingRows={missingRows}
+            toAddRows={toAddRows}
+            onListKeys={onListKeys}
+            mealPlans={state.mealPlans}
             instructions={meal?.instructions ?? []}
             isSaved={isSaved}
             planPicker={planPicker}
@@ -339,12 +361,16 @@ export default function MealsScreen() {
               setNotice('Recipe saved.');
             }}
             onAddMissing={addMissing}
-            onPlan={(day, slot) => {
+            onPlan={(planWeekStart, day, slot) => {
               if (!meal) return;
-              planMeal(meal, weekStartMonday(new Date()), day, slot, servings);
-              setPlanPicker(false);
+              planMeal(meal, planWeekStart, day, slot, servings);
               setNotice(`Planned for ${DAY_LABELS[day]} ${slot}.`);
             }}
+            onRemovePlanned={(planWeekStart, entryId) => {
+              removePlannedMeal(planWeekStart, entryId);
+              setNotice('Removed from meal plan.');
+            }}
+            onOpenPlanner={() => router.push('/planner')}
             onCook={() => setConfirmCook(true)}
           />
         )
@@ -375,7 +401,7 @@ export default function MealsScreen() {
           onRemove={removeRecipe}
         />
       ) : (
-        <PlannerPreview theme={theme} weekCount={weekCount} />
+        <WeeklyPlanner onSelectMeal={(m) => openMeal(m, null)} />
       )}
     </Screen>
   );
@@ -396,6 +422,9 @@ function DetailCard({
   setServings,
   rows,
   missingRows,
+  toAddRows,
+  onListKeys,
+  mealPlans,
   instructions,
   isSaved,
   planPicker,
@@ -404,6 +433,8 @@ function DetailCard({
   onSave,
   onAddMissing,
   onPlan,
+  onRemovePlanned,
+  onOpenPlanner,
   onCook,
 }: {
   meal: Meal;
@@ -411,6 +442,9 @@ function DetailCard({
   setServings: (n: number) => void;
   rows: ReturnType<typeof mealAvailability>;
   missingRows: typeof rows;
+  toAddRows: typeof rows;
+  onListKeys: Set<string>;
+  mealPlans: MealPlan[];
   instructions: string[];
   isSaved: boolean;
   planPicker: boolean;
@@ -418,11 +452,26 @@ function DetailCard({
   onBack: () => void;
   onSave: () => void;
   onAddMissing: () => void;
-  onPlan: (day: number, slot: MealSlot) => void;
+  onPlan: (weekStart: string, day: number, slot: MealSlot) => void;
+  onRemovePlanned: (weekStart: string, entryId: string) => void;
+  onOpenPlanner: () => void;
   onCook: () => void;
 }) {
   const theme = useTheme();
   const total = mealTotalMinutes(meal);
+  const concreteMissingCount = missingRows.filter(
+    (r) => r.missing !== null && r.missing > 0,
+  ).length;
+  const allMissingOnList = concreteMissingCount > 0 && toAddRows.length === 0;
+  const plannedCount = useMemo(() => {
+    const key = meal.name.trim().toLowerCase();
+    return mealPlans.reduce(
+      (n, p) =>
+        n + p.entries.filter((e) => e.meal.name.trim().toLowerCase() === key).length,
+      0,
+    );
+  }, [meal.name, mealPlans]);
+
   return (
     <Card style={styles.planCard}>
       <MealHero id={meal.id} />
@@ -440,6 +489,12 @@ function DetailCard({
                 }
                 tone={missingRows.length === 0 ? 'green' : 'amber'}
               />
+              {plannedCount > 0 && (
+                <Badge
+                  label={plannedCount === 1 ? 'Planned' : `Planned (${plannedCount}×)`}
+                  tone="green"
+                />
+              )}
             </View>
           </View>
           <View style={styles.servingsStepper}>
@@ -474,19 +529,20 @@ function DetailCard({
           {total > 0 ? ` · ~${total}m total` : ''} · scaled for {servings}
         </Text>
 
-        {instructions.length > 0 && (
-          <View style={styles.instructions}>
-            <Text style={[styles.instructionsTitle, { color: theme.text }]}>Instructions</Text>
-            {instructions.map((step, i) => (
-              <Text key={i} style={[styles.instructionStep, { color: theme.textSecondary }]}>
-                {i + 1}. {step}
-              </Text>
-            ))}
-          </View>
-        )}
+        <View style={styles.ingredientsHeader}>
+          <Text style={[styles.sectionHeaderTitle, { color: theme.text }]}>Ingredients</Text>
+          <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
+            {rows.length} item{rows.length === 1 ? '' : 's'}
+          </Text>
+        </View>
 
         {rows.map((r) => {
-          const meta = AVAILABILITY_META[r.status];
+          const isOnList =
+            (r.status === 'missing' || r.status === 'partial') &&
+            onListKeys.has(ingredientKey(r.ingredient.name));
+          const meta = isOnList
+            ? { label: 'On list', tone: 'neutral' as const }
+            : AVAILABILITY_META[r.status];
           return (
             <View key={r.ingredient.name} style={styles.ingredientRow}>
               <CategoryIcon category={r.ingredient.category} size={34} />
@@ -506,26 +562,24 @@ function DetailCard({
           );
         })}
 
+        {instructions.length > 0 && (
+          <RecipeInstructions
+            key={meal.id}
+            steps={instructions}
+            source={meal.source}
+          />
+        )}
+
         {planPicker && (
-          <View style={styles.planPicker}>
-            <Text style={[styles.instructionsTitle, { color: theme.text }]}>
-              Pick a slot this week
-            </Text>
-            {DAY_LABELS.map((label, day) => (
-              <View key={label} style={styles.planPickerRow}>
-                <Text style={[styles.planPickerDay, { color: theme.text }]}>{label}</Text>
-                {MEAL_SLOTS.map((slot) => (
-                  <Pressable
-                    key={slot}
-                    accessibilityRole="button"
-                    style={styles.slotChip}
-                    onPress={() => onPlan(day, slot)}>
-                    <Text style={styles.slotChipText}>{slot}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            ))}
-          </View>
+          <PlanPicker
+            meal={meal}
+            servings={servings}
+            mealPlans={mealPlans}
+            onPlan={onPlan}
+            onRemove={onRemovePlanned}
+            onOpenPlanner={onOpenPlanner}
+            onClose={() => setPlanPicker(false)}
+          />
         )}
 
         <View style={styles.planActions}>
@@ -546,10 +600,14 @@ function DetailCard({
             onPress={() => setPlanPicker(!planPicker)}
           />
           <Button
-            title={`Add ${missingRows.filter((r) => r.missing).length} missing to list`}
+            title={
+              allMissingOnList
+                ? 'All missing on list'
+                : `Add ${toAddRows.length} missing to list`
+            }
             compact
-            icon="cart-outline"
-            disabled={missingRows.every((r) => !r.missing)}
+            icon={allMissingOnList ? 'checkmark-circle-outline' : 'cart-outline'}
+            disabled={toAddRows.length === 0}
             onPress={onAddMissing}
           />
           <Button
@@ -820,33 +878,6 @@ function RecipeRow({
   );
 }
 
-// ── planner tab ──────────────────────────────────────────────────────────
-
-function PlannerPreview({
-  theme,
-  weekCount,
-}: {
-  theme: ReturnType<typeof useTheme>;
-  weekCount: number;
-}) {
-  return (
-    <Card style={styles.empty}>
-      <Ionicons name="calendar-outline" size={28} color={Brand.green700} />
-      <Text style={[styles.cardTitle, { color: theme.text }]}>This week&apos;s plan</Text>
-      <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-        {weekCount === 0
-          ? 'Nothing planned yet — pick meals and we\'ll build a shopping list that shares ingredients across the week.'
-          : `${weekCount} meal${weekCount === 1 ? '' : 's'} planned this week.`}
-      </Text>
-      <Button
-        title="Open weekly planner"
-        icon="calendar-outline"
-        onPress={() => router.push('/planner')}
-      />
-    </Card>
-  );
-}
-
 // ── shared bits ──────────────────────────────────────────────────────────
 
 function MealHero({ id }: { id: string }) {
@@ -863,7 +894,9 @@ function MealHero({ id }: { id: string }) {
         />
       ) : (
         <View style={styles.heroFallback}>
-          <Ionicons name="restaurant" size={34} color={Brand.green300} />
+          <View style={styles.heroFallbackIcon}>
+            <Ionicons name="restaurant" size={30} color={Brand.green100} />
+          </View>
         </View>
       )}
     </View>
@@ -1080,7 +1113,15 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0E1713',
+    backgroundColor: Brand.green900,
+  },
+  heroFallbackIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   planBody: {
     padding: Spacing.three,
@@ -1121,20 +1162,15 @@ const styles = StyleSheet.create({
     minWidth: 68,
     textAlign: 'center',
   },
-  instructions: {
-    gap: 4,
-    backgroundColor: '#EFF5EE',
-    borderRadius: Radius.sm,
-    padding: Spacing.two + 4,
+  ingredientsHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginTop: Spacing.one,
   },
-  instructionsTitle: {
-    fontSize: 13,
+  sectionHeaderTitle: {
+    fontSize: 15,
     fontWeight: '700',
-    marginBottom: 2,
-  },
-  instructionStep: {
-    fontSize: 13,
-    lineHeight: 18,
   },
   ingredientRow: {
     flexDirection: 'row',
@@ -1146,30 +1182,6 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
-  planPicker: {
-    gap: 4,
-    backgroundColor: '#F3F7F1',
-    borderRadius: Radius.sm,
-    padding: Spacing.two + 4,
-  },
-  planPickerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  planPickerDay: {
-    width: 34,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  slotChip: {
-    borderRadius: Radius.pill,
-    borderWidth: 1,
-    borderColor: '#D8DFD8',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  slotChipText: { fontSize: 11.5, fontWeight: '600', color: Brand.green700 },
   planActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',

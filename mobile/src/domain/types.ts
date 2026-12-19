@@ -13,6 +13,7 @@ export type Category =
   | 'beverages'
   | 'condiments'
   | 'snacks'
+  | 'takeout'
   | 'other';
 
 export type Unit =

@@ -4,6 +4,7 @@ import { CATEGORY_META } from '@/domain/categories';
 import {
   clearChecked,
   groupByCategory,
+  ingredientKeysOnList,
   mergeAllIntoList,
   mergeIntoList,
   namesOnList,
@@ -120,6 +121,19 @@ describe('namesOnList', () => {
     const names = namesOnList([item({ name: 'Eggs' }), item({ name: 'Milk', checked: true })]);
     expect(names.has('eggs')).toBe(true);
     expect(names.has('milk')).toBe(false);
+  });
+});
+
+describe('ingredientKeysOnList', () => {
+  it('normalizes plurals and excludes checked items', () => {
+    const keys = ingredientKeysOnList([
+      item({ name: 'Cherry Tomatoes' }),
+      item({ name: 'Broccoli' }),
+      item({ name: 'Garlic', checked: true }),
+    ]);
+    expect(keys.has('cherry tomato')).toBe(true);
+    expect(keys.has('broccoli')).toBe(true);
+    expect(keys.has('garlic')).toBe(false);
   });
 });
 

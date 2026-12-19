@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { autocomplete, exactMatch, knownItems } from '@/domain/autofill';
+import {
+  autocomplete,
+  exactMatch,
+  inferItemDefaults,
+  knownItems,
+} from '@/domain/autofill';
+import { CATEGORY_META, CATEGORY_ORDER, defaultLocationFor } from '@/domain/categories';
 import type {
   IngredientPreference,
   InventoryItem,
@@ -156,5 +162,45 @@ describe('exactMatch', () => {
     const catalog = knownItems({ ...empty, purchases: [purchase({ name: 'Eggs' })] });
     expect(exactMatch(catalog, '  egg ')?.name).toBe('Eggs');
     expect(exactMatch(catalog, 'not a food')).toBeUndefined();
+  });
+});
+
+describe('inferItemDefaults', () => {
+  it('prefers catalog matches over keyword heuristics', () => {
+    const catalog = knownItems({
+      ...empty,
+      purchases: [purchase({ name: 'Oat Milk', category: 'beverages', unit: 'pack', quantity: 2 })],
+    });
+    expect(inferItemDefaults('Oat Milk', catalog)).toEqual({
+      category: 'beverages',
+      unit: 'pack',
+      quantity: 2,
+    });
+  });
+
+  it('infers takeout items and leftovers', () => {
+    expect(inferItemDefaults('Pad Thai')).toEqual({ category: 'takeout', unit: 'pack' });
+    expect(inferItemDefaults('Leftover Chicken')).toEqual({ category: 'takeout', unit: 'pack' });
+    expect(inferItemDefaults('Chipotle Burrito')).toEqual({ category: 'takeout', unit: 'pack' });
+    expect(inferItemDefaults('Pepperoni Pizza')).toEqual({ category: 'takeout', unit: 'count' });
+    expect(CATEGORY_ORDER).toContain('takeout');
+    expect(CATEGORY_META.takeout.label).toBe('Takeout');
+    expect(defaultLocationFor('takeout')).toBe('fridge');
+  });
+
+  it('infers category and unit across grocery categories and unit cues', () => {
+    expect(inferItemDefaults('Oat Milk')).toEqual({ category: 'dairy', unit: 'bottle' });
+    expect(inferItemDefaults('Peanut Butter')).toEqual({ category: 'pantry', unit: 'pack' });
+    expect(inferItemDefaults('Teriyaki Sauce')).toEqual({ category: 'condiments', unit: 'bottle' });
+    expect(inferItemDefaults('Frozen Berries')).toEqual({ category: 'frozen', unit: 'pack' });
+    expect(inferItemDefaults('Sparkling Water')).toEqual({ category: 'beverages', unit: 'can' });
+    expect(inferItemDefaults('Canned Corn')).toEqual({ category: 'produce', unit: 'can' });
+    expect(inferItemDefaults('Spinach')).toEqual({ category: 'produce', unit: 'bunch' });
+    expect(inferItemDefaults('Garlic')).toEqual({ category: 'produce', unit: 'clove' });
+  });
+
+  it('returns null for blank or unrecognized names', () => {
+    expect(inferItemDefaults('   ')).toBeNull();
+    expect(inferItemDefaults('Mystery Widget')).toBeNull();
   });
 });

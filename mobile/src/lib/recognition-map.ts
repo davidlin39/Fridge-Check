@@ -52,6 +52,8 @@ const BACKEND_CATEGORY: Record<string, Category> = {
   condiments: 'condiments',
   grains: 'pantry',
   frozen_foods: 'frozen',
+  takeout: 'takeout',
+  leftovers: 'takeout',
   other: 'other',
 };
 
