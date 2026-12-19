@@ -313,10 +313,18 @@ export interface ShoppingTrip {
   totalSpend?: number;
 }
 
+export type StoreOptimizationStrategy =
+  | 'lowest-price'
+  | 'preferred-store'
+  | 'closest-store'
+  | 'balanced';
+
 export interface StorePreferences {
   primaryStoreId?: string;
   personalizationEnabled: boolean;
   maxDistanceMiles: StoreDistanceMiles;
+  /** How to prioritize store recommendations on the shopping list. */
+  optimizationStrategy?: StoreOptimizationStrategy;
 }
 
 // ── On-device grocery receipt scanning ─────────────────────────────────
@@ -383,12 +391,37 @@ export interface ParsedReceipt {
   redactedLineCount: number;
 }
 
+export type PriceUnit =
+  | 'g'
+  | 'kg'
+  | 'oz'
+  | 'lb'
+  | 'ml'
+  | 'l'
+  | 'fl_oz'
+  | 'gal'
+  | 'item'
+  | 'dozen';
+
 export interface PriceHistoryEntry {
   id: string;
   itemName: string;
   normalizedName: string;
+  /** Optional product brand when known (e.g. "Chobani", "Kirkland"). */
+  brand?: string;
   category: Category;
+  /** Legacy major-unit price retained for compatibility; prefer pricePaidCents. */
   unitPrice: number;
+  /** Total price paid in integer minor currency units (e.g. cents) BEFORE discount. */
+  pricePaidCents?: number;
+  /** Discount applied in integer minor currency units (e.g. 150 = $1.50 off). */
+  discountCents?: number;
+  /** Number of packages/items purchased (defaults to 1). */
+  quantity?: number;
+  /** Size of each package in `unit` when known (never assumed if omitted). */
+  packageSize?: number;
+  /** Measurement unit for `packageSize` or count (`item` / `dozen`). */
+  unit?: PriceUnit;
   currency: ReceiptCurrency;
   storeId?: string;
   storeName?: string;

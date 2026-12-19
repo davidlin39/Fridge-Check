@@ -12,6 +12,10 @@ import { Card } from '@/components/ui/card';
 import { knownItems } from '@/domain/autofill';
 import { CATEGORY_META } from '@/domain/categories';
 import { restockSuggestions } from '@/domain/inventory';
+import {
+  compareShoppingListAcrossStores,
+  formatMinorCurrency,
+} from '@/domain/priceIntelligence';
 import { groupByCategory, namesOnList, toDraft } from '@/domain/shoppingList';
 import { rankStores } from '@/domain/storePreferences';
 import type { Category, ShoppingListItem, ShoppingSource } from '@/domain/types';
@@ -89,6 +93,16 @@ export default function ListScreen() {
       rankedSavedStores[0]?.store ??
       null,
     [state.savedStores, rankedSavedStores],
+  );
+
+  const basketComparison = useMemo(
+    () =>
+      compareShoppingListAcrossStores(state.shoppingList, state.priceHistory ?? [], {
+        savedStores: state.savedStores,
+        primaryStoreId: state.storePrefs?.primaryStoreId,
+        strategy: state.storePrefs?.optimizationStrategy ?? 'balanced',
+      }),
+    [state.shoppingList, state.priceHistory, state.savedStores, state.storePrefs],
   );
 
   const openCheckout = () => {
@@ -198,6 +212,72 @@ export default function ListScreen() {
           <Ionicons name="checkmark-circle" size={18} color={Brand.green700} />
           <Text style={[styles.doneText, { color: theme.text }]}>
             Moved into your fridge — nice shopping.
+          </Text>
+        </Card>
+      )}
+
+      {basketComparison.stores.length > 0 && (
+        <Card style={styles.priceCard}>
+          <View style={styles.priceHeader}>
+            <View style={styles.priceTitleRow}>
+              <Ionicons name="pricetag-outline" size={16} color={Brand.green700} />
+              <Text style={[styles.priceTitle, { color: theme.text }]}>
+                Historical basket estimate
+              </Text>
+            </View>
+            {basketComparison.estimatedSavingsCents > 0 && (
+              <View style={styles.savingsPill}>
+                <Text style={styles.savingsText}>
+                  Save ~{formatMinorCurrency(basketComparison.estimatedSavingsCents, basketComparison.currency)}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {basketComparison.cheapestStore && (
+            <Text style={[styles.priceSub, { color: theme.textSecondary }]}>
+              Cheapest historically observed:{' '}
+              <Text style={{ fontWeight: '700', color: theme.text }}>
+                {basketComparison.cheapestStore.storeName}
+              </Text>
+              {basketComparison.isPartialComparison
+                ? ` · Partial comparison (${basketComparison.cheapestStore.coveragePct}% priced)`
+                : ' · Complete basket'}
+            </Text>
+          )}
+
+          {basketComparison.stores.slice(0, 3).map((s, idx) => (
+            <View
+              key={s.storeKey}
+              style={[
+                styles.priceStoreRow,
+                idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
+              ]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[styles.priceStoreName, { color: theme.text }]} numberOfLines={1}>
+                  {s.storeName}
+                  {idx === 0 ? ' · Lowest' : ''}
+                </Text>
+                <Text style={[styles.priceStoreMeta, { color: theme.textSecondary }]}>
+                  {s.pricedItemCount}/{s.totalItemCount} items priced ({s.coveragePct}%) ·{' '}
+                  {s.confidence} confidence · last {s.latestObservedAt.slice(0, 10)}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.priceAmount, { color: theme.text }]}>
+                  {formatMinorCurrency(s.estimatedKnownCents, s.currency)}
+                </Text>
+                {s.diffFromCheapestCents !== null && s.diffFromCheapestCents > 0 && (
+                  <Text style={styles.priceDiff}>
+                    +{formatMinorCurrency(s.diffFromCheapestCents, s.currency)}
+                  </Text>
+                )}
+              </View>
+            </View>
+          ))}
+
+          <Text style={[styles.priceDisclaimer, { color: theme.textSecondary }]}>
+            {basketComparison.disclaimer}
           </Text>
         </Card>
       )}
@@ -647,4 +727,33 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: Spacing.two,
   },
+  priceCard: { padding: Spacing.three, gap: 8 },
+  priceHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  priceTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  priceTitle: { fontSize: 14, fontWeight: '800' },
+  savingsPill: {
+    backgroundColor: Brand.green100,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
+  },
+  savingsText: { fontSize: 11.5, fontWeight: '700', color: Brand.green700 },
+  priceSub: { fontSize: 12.5, lineHeight: 17 },
+  priceStoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 8,
+    gap: 8,
+  },
+  priceStoreName: { fontSize: 13.5, fontWeight: '700' },
+  priceStoreMeta: { fontSize: 11.5 },
+  priceAmount: { fontSize: 14.5, fontWeight: '800' },
+  priceDiff: { fontSize: 11.5, fontWeight: '600', color: Brand.amber },
+  priceDisclaimer: { fontSize: 11, fontStyle: 'italic', marginTop: 2 },
 });

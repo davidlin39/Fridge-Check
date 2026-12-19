@@ -41,6 +41,7 @@ export const DEFAULT_MAX_DISTANCE_MILES: StoreDistanceMiles = 10;
 export const DEFAULT_STORE_PREFS: StorePreferences = {
   personalizationEnabled: true,
   maxDistanceMiles: DEFAULT_MAX_DISTANCE_MILES,
+  optimizationStrategy: 'balanced',
 };
 
 export interface StoreScoreCandidate {

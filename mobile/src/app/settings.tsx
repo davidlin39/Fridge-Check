@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Brand, Spacing } from '@/constants/theme';
 import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
 import { DISTANCE_OPTIONS_MILES } from '@/domain/stores';
+import type { StoreOptimizationStrategy } from '@/domain/types';
 import { alertDialog, confirmDialog } from '@/lib/dialogs';
 import {
   cancelAllNotifications,
@@ -266,6 +267,43 @@ export default function SettingsScreen() {
                       style={[styles.distChip, active && styles.dayChipActive]}>
                       <Text style={[styles.dayChipText, active && styles.dayChipTextActive]}>
                         {miles} mi
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <View style={styles.row}>
+            <Ionicons name="options-outline" size={20} color={Brand.green700} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>
+                Store ranking priority
+              </Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                Choose how shopping list estimates pick a store
+              </Text>
+              <View style={styles.dayChips}>
+                {(
+                  [
+                    { key: 'lowest-price', label: 'Lowest price' },
+                    { key: 'preferred-store', label: 'Preferred' },
+                    { key: 'closest-store', label: 'Closest' },
+                    { key: 'balanced', label: 'Balanced' },
+                  ] as { key: StoreOptimizationStrategy; label: string }[]
+                ).map((opt) => {
+                  const active = (storePrefs.optimizationStrategy ?? 'balanced') === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setStorePref({ optimizationStrategy: opt.key })}
+                      style={[styles.distChip, active && styles.dayChipActive]}>
+                      <Text style={[styles.dayChipText, active && styles.dayChipTextActive]}>
+                        {opt.label}
                       </Text>
                     </Pressable>
                   );
