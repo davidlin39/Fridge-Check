@@ -17,12 +17,14 @@ export interface FoodThumbProps {
 
 /** Food photo when one is known, otherwise the category icon tile. */
 export function FoodThumb({ name, category, size = 44, radius }: FoodThumbProps) {
-  const [failed, setFailed] = useState(false);
-  const uri = failed ? undefined : foodImage(name);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const candidate = foodImage(name);
+  const uri = candidate && candidate !== failedUri ? candidate : undefined;
 
   if (!uri) {
     return <CategoryIcon category={category} size={size} />;
   }
+  const isCutout = uri.includes('themealdb.com');
   return (
     <View
       style={[
@@ -32,14 +34,15 @@ export function FoodThumb({ name, category, size = 44, radius }: FoodThumbProps)
           height: size,
           borderRadius: radius ?? Radius.sm,
           backgroundColor: CATEGORY_META[category].color,
+          padding: isCutout ? 3 : 0,
         },
       ]}>
       <Image
         source={{ uri }}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
+        style={isCutout ? styles.cutout : StyleSheet.absoluteFill}
+        contentFit={isCutout ? 'contain' : 'cover'}
         transition={150}
-        onError={() => setFailed(true)}
+        onError={() => setFailedUri(uri)}
       />
     </View>
   );
@@ -50,5 +53,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  cutout: {
+    width: '100%',
+    height: '100%',
   },
 });

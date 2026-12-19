@@ -30,6 +30,7 @@ import { CategoryIcon } from '@/components/category-icon';
 import { CookConfirm } from '@/components/cook-confirm';
 import { PlanPicker } from '@/components/plan-picker';
 import { RecipeInstructions } from '@/components/recipe-instructions';
+import { WeeklyPlanner } from '@/components/weekly-planner';
 import { Screen } from '@/components/screen';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -51,9 +52,7 @@ import {
   DAY_LABELS,
   FILTER_LABELS,
   mealTotalMinutes,
-  planForWeek,
   rankCookable,
-  weekStartMonday,
   type CookableFilter,
 } from '@/domain/planner';
 import { ingredientKeysOnList, toDraft } from '@/domain/shoppingList';
@@ -255,10 +254,6 @@ export default function MealsScreen() {
     [cookablePool, state.inventory, state.dietary, filter],
   );
 
-  const weekStart = weekStartMonday(new Date());
-  const thisWeek = planForWeek(state.mealPlans, weekStart);
-  const weekCount = thisWeek?.entries.length ?? 0;
-
   const addMissing = () => {
     if (!scaled) return;
     const drafts = toAddRows.map((r) =>
@@ -406,7 +401,7 @@ export default function MealsScreen() {
           onRemove={removeRecipe}
         />
       ) : (
-        <PlannerPreview theme={theme} weekCount={weekCount} />
+        <WeeklyPlanner onSelectMeal={(m) => openMeal(m, null)} />
       )}
     </Screen>
   );
@@ -880,33 +875,6 @@ function RecipeRow({
         </Pressable>
       )}
     </View>
-  );
-}
-
-// ── planner tab ──────────────────────────────────────────────────────────
-
-function PlannerPreview({
-  theme,
-  weekCount,
-}: {
-  theme: ReturnType<typeof useTheme>;
-  weekCount: number;
-}) {
-  return (
-    <Card style={styles.empty}>
-      <Ionicons name="calendar-outline" size={28} color={Brand.green700} />
-      <Text style={[styles.cardTitle, { color: theme.text }]}>This week&apos;s plan</Text>
-      <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-        {weekCount === 0
-          ? 'Nothing planned yet — pick meals and we\'ll build a shopping list that shares ingredients across the week.'
-          : `${weekCount} meal${weekCount === 1 ? '' : 's'} planned this week.`}
-      </Text>
-      <Button
-        title="Open weekly planner"
-        icon="calendar-outline"
-        onPress={() => router.push('/planner')}
-      />
-    </Card>
   );
 }
 
