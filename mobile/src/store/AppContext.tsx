@@ -53,7 +53,6 @@ import type {
   PredictionSnapshot,
   Purchase,
   ScanRecord,
-  Unit,
 } from '@/domain/types';
 import {
   applyDeductions,
@@ -65,6 +64,7 @@ import {
   regenerateList,
   removeEntry,
   setEntryServings,
+  setEntryTime,
   upsertEntry,
   type Deduction,
 } from '@/domain/planner';
@@ -155,7 +155,6 @@ type Action =
         displayName: string;
         preference?: 'always' | 'never';
         preferredQuantity?: number;
-        preferredUnit?: Unit;
         dismissedUntil?: string | null;
       };
     }
@@ -176,7 +175,7 @@ type Action =
  * events like corrections.
  */
 function makeEvent(
-  item: { name: string; unit?: Unit },
+  item: { name: string },
   kind: InventoryEvent['kind'],
   quantity?: number,
   sourceId?: string,
@@ -188,7 +187,6 @@ function makeEvent(
     name: item.name,
     kind,
     quantity,
-    unit: item.unit,
     sourceId: sourceId ?? id,
     at: new Date().toISOString(),
   };
@@ -304,7 +302,6 @@ function reducer(state: AppState, action: Action): AppState {
             name: p.name,
             category: p.category,
             quantity: p.quantity,
-            unit: p.unit,
             location: defaultLocationFor(p.category),
             staple: false,
           },
@@ -384,7 +381,6 @@ function reducer(state: AppState, action: Action): AppState {
             displayName: patch.displayName,
             preference: patch.preference,
             preferredQuantity: patch.preferredQuantity,
-            preferredUnit: patch.preferredUnit,
             dismissedUntil: patch.dismissedUntil ?? undefined,
             createdAt: now,
             updatedAt: now,
@@ -508,7 +504,7 @@ export interface AppStore {
   /** 'Always keep stocked' — overrides learned scores. */
   alwaysStock: (
     name: string,
-    opts?: { quantity?: number; unit?: Unit },
+    opts?: { quantity?: number },
   ) => void;
   /** Stop the 'always' preference for an item (removes the pref row). */
   stopAlwaysStocking: (name: string) => void;
@@ -520,16 +516,18 @@ export interface AppStore {
   dismissRecommendation: (name: string) => void;
   /** Undo a dismissal early. */
   restoreRecommendation: (name: string) => void;
-  /** Adds a meal to the week plan (replaces an entry on the same slot). */
+  /** Adds a meal to the week plan (snacks append; other slots replace same slot). */
   planMeal: (
     meal: Meal,
     weekStart: string,
     day: number,
     slot: MealPlan['entries'][number]['slot'],
     servings: number,
+    time?: string,
   ) => void;
   removePlannedMeal: (weekStart: string, entryId: string) => void;
   setPlannedServings: (weekStart: string, entryId: string, servings: number) => void;
+  setPlannedTime: (weekStart: string, entryId: string, time: string) => void;
   /** Rebuilds the generated portion of the list from the week plan +
    * personalized restocks. Manual rows are preserved; idempotent. */
   generateShoppingList: (weekStart: string) => number;
@@ -794,7 +792,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           name: it.name,
           category: it.category,
           quantity: it.quantity,
-          unit: it.unit,
           batchId,
           purchasedAt: new Date().toISOString(),
         }));
@@ -809,7 +806,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
             name: p.name,
             category: p.category,
             quantity: p.quantity,
-            unit: p.unit,
             location: defaultLocationFor(p.category),
           })),
           checked.map((i) => i.id),
@@ -845,7 +841,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
             displayName: name.trim(),
             preference: 'always',
             preferredQuantity: opts?.quantity,
-            preferredUnit: opts?.unit,
             dismissedUntil: null,
           },
         }),
@@ -886,12 +881,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           });
         }
       },
-      planMeal: (meal, weekStart, day, slot, servings) => {
+      planMeal: (meal, weekStart, day, slot, servings, time) => {
         const plan =
           planForWeek(stateRef.current.mealPlans, weekStart) ?? createPlan(weekStart, genId);
         dispatch({
           type: 'plans/set',
-          plan: upsertEntry(plan, { day, slot, meal, servings }, genId),
+          plan: upsertEntry(plan, { day, slot, time, meal, servings }, genId),
         });
       },
       removePlannedMeal: (weekStart, entryId) => {
@@ -901,6 +896,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPlannedServings: (weekStart, entryId, servings) => {
         const plan = planForWeek(stateRef.current.mealPlans, weekStart);
         if (plan) dispatch({ type: 'plans/set', plan: setEntryServings(plan, entryId, servings) });
+      },
+      setPlannedTime: (weekStart, entryId, time) => {
+        const plan = planForWeek(stateRef.current.mealPlans, weekStart);
+        if (plan) dispatch({ type: 'plans/set', plan: setEntryTime(plan, entryId, time) });
       },
       generateShoppingList: (weekStart) => {
         const plan = planForWeek(stateRef.current.mealPlans, weekStart);

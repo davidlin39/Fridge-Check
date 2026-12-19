@@ -21,25 +21,25 @@ import type { InventoryItem, Meal, Purchase, ScanRecord, ShoppingListItem } from
 
 const UID = 'u-1';
 const inv: InventoryItem = {
-  id: 'i-1', name: 'Milk', category: 'dairy', quantity: 2, unit: 'bottle',
+  id: 'i-1', name: 'Milk', category: 'dairy', quantity: 2,
   lowAt: 1, location: 'fridge', staple: true, expiresAt: '2025-01-02T00:00:00Z',
   addedAt: '2025-01-01T00:00:00Z',
 };
 const li: ShoppingListItem = {
-  id: 'l-1', name: 'Eggs', category: 'dairy', quantity: 1, unit: 'dozen',
+  id: 'l-1', name: 'Eggs', category: 'dairy', quantity: 1,
   checked: true, source: 'restock', reason: 'Running low', addedAt: '2025-01-01T00:00:00Z',
 };
 const sc: ScanRecord = {
   id: 's-1', createdAt: '2025-01-01T00:00:00Z', source: 'camera',
-  detections: [{ name: 'Milk', category: 'dairy', confidence: 0.9, quantity: 1, unit: 'bottle' }],
+  detections: [{ name: 'Milk', category: 'dairy', confidence: 0.9, quantity: 1 }],
 };
 const pu: Purchase = {
-  id: 'p-1', name: 'Bread', category: 'bakery', quantity: 1, unit: 'pack',
+  id: 'p-1', name: 'Bread', category: 'bakery', quantity: 1,
   batchId: 'b-1', purchasedAt: '2025-01-01T00:00:00Z',
 };
 const meal: Meal = {
   id: 'm-1', name: 'Soup', servings: 2, prepMinutes: 15,
-  ingredients: [{ name: 'Milk', category: 'dairy', quantity: 1, unit: 'cup' }],
+  ingredients: [{ name: 'Milk', category: 'dairy', quantity: 1 }],
   instructions: ['Boil.'],
 };
 
@@ -126,9 +126,8 @@ describe('legacy migration remap', () => {
     expect(migrated.scans[0].imageUri).toBeUndefined();
     expect(migrated.scans[0].detections).toEqual(sc.detections);
   });
-  it('defaults missing purchase quantity/unit and shares one batch', () => {
+  it('defaults missing purchase quantity and shares one batch', () => {
     expect(migrated.purchases[0].quantity).toBe(1);
-    expect(migrated.purchases[0].unit).toBe('count');
     expect(migrated.purchases[0].batchId).toMatch(/^legacy-import-/);
   });
   it('defaults missing inventory location from category', () => {

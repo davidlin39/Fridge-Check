@@ -16,7 +16,7 @@
  * predicted depletion dates get compared against.
  */
 
-import { convertQuantity, displayQty, ingredientKey } from '@/domain/matching';
+import { displayQty, ingredientKey } from '@/domain/matching';
 import {
   DAY_MS,
   DEFAULT_PREDICTION_PREFS,
@@ -37,7 +37,6 @@ import type {
   Purchase,
   ScanRecord,
   StorageLocation,
-  Unit,
 } from '@/domain/types';
 
 export const SIM_DAYS = 90;
@@ -72,7 +71,6 @@ export interface BalancePoint {
   key: string;
   at: string;
   quantity: number;
-  unit: Unit;
   /** Item left the inventory entirely (removed, not just empty). */
   gone?: boolean;
 }
@@ -92,7 +90,7 @@ export interface Simulation {
   /** Absolute stock after every balance change — replays inventory at t. */
   balanceLog: BalancePoint[];
   /** Display metadata per ingredient key (for inventory reconstruction). */
-  products: Record<string, { name: string; category: Category; unit: Unit; location: StorageLocation }>;
+  products: Record<string, { name: string; category: Category; location: StorageLocation }>;
 }
 
 /** All prediction inputs as they stood at a simulated moment. */
@@ -134,7 +132,6 @@ export interface BacktestResult {
 interface Stock {
   name: string;
   category: Category;
-  unit: Unit; // canonical balance unit
   location: StorageLocation;
   qty: number;
   gone: boolean;
@@ -168,7 +165,7 @@ export function generateSimulation(seed = 42): Simulation {
   const stockOf = (key: string) => stock.get(key);
   const logBalance = (key: string, iso: string) => {
     const s = stockOf(key)!;
-    balanceLog.push({ key, at: iso, quantity: Math.max(0, s.qty), unit: s.unit, gone: s.gone });
+    balanceLog.push({ key, at: iso, quantity: Math.max(0, s.qty), gone: s.gone });
   };
   const noteDepletion = (key: string, iso: string) => {
     const s = stockOf(key)!;
@@ -182,12 +179,11 @@ export function generateSimulation(seed = 42): Simulation {
   const ensure = (
     name: string,
     category: Category,
-    unit: Unit,
     location: StorageLocation,
     qty = 0,
   ) => {
     const key = ingredientKey(name);
-    if (!stock.has(key)) stock.set(key, { name, category, unit, location, qty: 0, gone: false });
+    if (!stock.has(key)) stock.set(key, { name, category, location, qty: 0, gone: false });
     stock.get(key)!.qty += qty;
     return stock.get(key)!;
   };
@@ -198,7 +194,6 @@ export function generateSimulation(seed = 42): Simulation {
     day: number,
     hour: number,
     quantity?: number,
-    unit?: Unit,
     sourceId?: string,
   ): InventoryEvent => {
     const eid = id('ev');
@@ -208,7 +203,6 @@ export function generateSimulation(seed = 42): Simulation {
       name,
       kind,
       quantity,
-      unit,
       sourceId: sourceId ?? eid,
       at: at(day, hour),
     };
@@ -217,35 +211,34 @@ export function generateSimulation(seed = 42): Simulation {
   };
 
   /** Purchase row + stored 'purchased' event (mirrors list/clearChecked). */
-  const buy = (name: string, qty: number, unit: Unit, day: number, batchId: string, hour = 18) => {
+  const buy = (name: string, qty: number, day: number, batchId: string, hour = 18) => {
     const s = stockOf(ingredientKey(name))!;
     const p: Purchase = {
       id: id('p'),
       name,
       category: s.category,
       quantity: qty,
-      unit,
       batchId,
       purchasedAt: at(day, hour),
     };
     purchases.push(p);
-    ev(name, 'purchased', day, hour, qty, unit, `${batchId}:${p.id}`);
+    ev(name, 'purchased', day, hour, qty, `${batchId}:${p.id}`);
     const key = ingredientKey(name);
-    s.qty += convertQuantity(qty, unit, s.unit) ?? qty;
+    s.qty += qty;
     s.gone = false;
     logBalance(key, at(day, hour));
     noteDepletion(key, at(day, hour));
   };
 
   /** Standalone consumption (not tied to a cooked meal). */
-  const consume = (name: string, qty: number, unit: Unit, day: number, hour = 9) => {
+  const consume = (name: string, qty: number, day: number, hour = 9) => {
     const key = ingredientKey(name);
     const s = stockOf(key)!;
-    const base = convertQuantity(qty, unit, s.unit) ?? 0;
+    const base = qty;
     const actual = Math.min(base, s.qty);
     if (actual <= 0) return; // can't consume what's gone
     s.qty -= actual;
-    ev(name, 'consumed', day, hour, displayQty(convertQuantity(actual, s.unit, unit) ?? actual), unit);
+    ev(name, 'consumed', day, hour, displayQty(actual));
     logBalance(key, at(day, hour));
     noteDepletion(key, at(day, hour));
   };
@@ -258,13 +251,13 @@ export function generateSimulation(seed = 42): Simulation {
       const key = ingredientKey(ing.name);
       const s = stockOf(key);
       if (!s) continue;
-      const base = convertQuantity(ing.quantity, ing.unit, s.unit) ?? 0;
+      const base = ing.quantity;
       const actual = Math.min(base, s.qty);
       if (actual <= 0) continue;
       s.qty -= actual;
-      const displayUnitQty = displayQty(convertQuantity(actual, s.unit, ing.unit) ?? actual);
-      used.push({ ...ing, quantity: displayUnitQty });
-      ev(ing.name, 'consumed', day, hour, displayUnitQty, ing.unit, `${batchId}:${key}`);
+      const usedQty = displayQty(actual);
+      used.push({ ...ing, quantity: usedQty });
+      ev(ing.name, 'consumed', day, hour, usedQty, `${batchId}:${key}`);
       logBalance(key, at(day, hour));
       noteDepletion(key, at(day, hour));
     }
@@ -280,11 +273,11 @@ export function generateSimulation(seed = 42): Simulation {
   };
 
   /** Manual recount — correction events carry |delta|, like the real app. */
-  const correct = (name: string, delta: number, unit: Unit, day: number, hour = 15) => {
+  const correct = (name: string, delta: number, day: number, hour = 15) => {
     const key = ingredientKey(name);
     const s = stockOf(key)!;
-    s.qty = Math.max(0, s.qty + (convertQuantity(delta, unit, s.unit) ?? delta));
-    ev(name, 'correction', day, hour, Math.abs(delta), unit);
+    s.qty = Math.max(0, s.qty + delta);
+    ev(name, 'correction', day, hour, Math.abs(delta));
     logBalance(key, at(day, hour));
     noteDepletion(key, at(day, hour));
   };
@@ -292,7 +285,7 @@ export function generateSimulation(seed = 42): Simulation {
   const discard = (name: string, day: number, hour = 10) => {
     const key = ingredientKey(name);
     const s = stockOf(key)!;
-    ev(name, 'discarded', day, hour, Math.max(0, s.qty), s.unit);
+    ev(name, 'discarded', day, hour, Math.max(0, s.qty));
     s.qty = 0;
     s.gone = false;
     logBalance(key, at(day, hour));
@@ -301,23 +294,23 @@ export function generateSimulation(seed = 42): Simulation {
   const remove = (name: string, day: number, hour = 10) => {
     const key = ingredientKey(name);
     const s = stockOf(key)!;
-    ev(name, 'removed', day, hour, Math.max(0, s.qty), s.unit);
+    ev(name, 'removed', day, hour, Math.max(0, s.qty));
     s.qty = 0;
     s.gone = true;
     logBalance(key, at(day, hour));
   };
 
   // ── starting stock ─────────────────────────────────────────────────────
-  ensure('Eggs', 'dairy', 'count', 'fridge', 12);
-  ensure('Milk', 'dairy', 'bottle', 'fridge', 1);
-  ensure('Chicken Breast', 'meat', 'g', 'fridge', 800);
-  ensure('Rice', 'pantry', 'g', 'pantry');
-  ensure('Bananas', 'produce', 'bunch', 'pantry');
-  ensure('Olive Oil', 'condiments', 'bottle', 'pantry');
-  ensure('Pasta', 'pantry', 'pack', 'pantry');
-  ensure('Greek Yogurt', 'dairy', 'count', 'fridge');
-  ensure('Butter', 'dairy', 'count', 'fridge');
-  ensure('Old Takeout', 'other', 'count', 'fridge');
+  ensure('Eggs', 'dairy', 'fridge', 12);
+  ensure('Milk', 'dairy', 'fridge', 1);
+  ensure('Chicken Breast', 'meat', 'fridge', 800);
+  ensure('Rice', 'pantry', 'pantry');
+  ensure('Bananas', 'produce', 'pantry');
+  ensure('Olive Oil', 'condiments', 'pantry');
+  ensure('Pasta', 'pantry', 'pantry');
+  ensure('Greek Yogurt', 'dairy', 'fridge');
+  ensure('Butter', 'dairy', 'fridge');
+  ensure('Old Takeout', 'other', 'fridge');
 
   const startingInventory: InventoryItem[] = [...stock.entries()]
     .filter(([, s]) => s.qty > 0)
@@ -326,7 +319,6 @@ export function generateSimulation(seed = 42): Simulation {
       name: s.name,
       category: s.category,
       quantity: s.qty,
-      unit: s.unit,
       lowAt: 1,
       location: s.location,
       staple: false,
@@ -344,48 +336,48 @@ export function generateSimulation(seed = 42): Simulation {
     const shopId = `shop-w${Math.floor(day / 7)}`;
 
     // ── morning consumption ────────────────────────────────────────────
-    consume('Eggs', EGG_PATTERN[dow], 'count', day);
+    consume('Eggs', EGG_PATTERN[dow], day);
 
-    if ([6, 0, 2, 4].includes(dow)) consume('Milk', 0.25, 'bottle', day);
+    if ([6, 0, 2, 4].includes(dow)) consume('Milk', 0.25, day);
 
     // Bananas: eaten over the two days after each irregular purchase.
     if (day === nextBananaDay + 1 || day === nextBananaDay + 2) {
-      consume('Bananas', 0.5, 'bunch', day);
+      consume('Bananas', 0.5, day);
     }
 
-    consume('Rice', 55, 'g', day);
+    consume('Rice', 55, day);
 
     // Chicken regime: ~500g every 4 days until day 45, then ~400g / 9 days.
     if (day < 45 ? day % 4 === 1 : (day - 45) % 9 === 2) {
       cookMeal('Chicken Dinner', [
-        { name: 'Chicken Breast', category: 'meat', quantity: day < 45 ? 500 : 400, unit: 'g' },
-        { name: 'Olive Oil', category: 'condiments', quantity: 0.03, unit: 'bottle' },
+        { name: 'Chicken Breast', category: 'meat', quantity: day < 45 ? 500 : 400 },
+        { name: 'Olive Oil', category: 'condiments', quantity: 0.03 },
       ], day);
     }
 
     // Occasional fried-rice night.
     if (day % 9 === 3) {
       cookMeal('Fried Rice', [
-        { name: 'Rice', category: 'pantry', quantity: 150, unit: 'g' },
-        { name: 'Eggs', category: 'dairy', quantity: 2, unit: 'count' },
+        { name: 'Rice', category: 'pantry', quantity: 150 },
+        { name: 'Eggs', category: 'dairy', quantity: 2 },
       ], day);
     }
     // Saturday omelette.
     if (dow === 5) {
       cookMeal('Omelette', [
-        { name: 'Eggs', category: 'dairy', quantity: 3, unit: 'count' },
-        { name: 'Butter', category: 'dairy', quantity: 0.5, unit: 'count' },
+        { name: 'Eggs', category: 'dairy', quantity: 3 },
+        { name: 'Butter', category: 'dairy', quantity: 0.5 },
       ], day);
     }
     // Pasta night while stocked.
     if (day >= pastaMealDay && (stockOf('pasta')?.qty ?? 0) >= 1) {
       cookMeal('Pasta Night', [
-        { name: 'Pasta', category: 'pantry', quantity: 1, unit: 'pack' },
+        { name: 'Pasta', category: 'pantry', quantity: 1 },
       ], day);
       pastaMealDay += 7;
     }
-    if (day >= 16 && day <= 18) consume('Greek Yogurt', 1, 'count', day);
-    if (day % 5 === 0 && day > 10) consume('Olive Oil', 0.05, 'bottle', day);
+    if (day >= 16 && day <= 18) consume('Greek Yogurt', 1, day);
+    if (day % 5 === 0 && day > 10) consume('Olive Oil', 0.05, day);
 
     // ── scans (observations, midday) ─────────────────────────────────────
     if (day % 10 === 5) {
@@ -402,22 +394,21 @@ export function generateSimulation(seed = 42): Simulation {
             category: s.category,
             confidence: 0.9,
             quantity: displayQty(s.qty),
-            unit: s.unit,
-          };
+                };
         }),
       });
       // Stored 'observed' events mirror 'scan/record' (sourceId scanId:key)
       // so derived scan events dedupe instead of doubling.
       for (const n of picks) {
         const s = stockOf(ingredientKey(n))!;
-        ev(n, 'observed', day, 12, displayQty(s.qty), s.unit, `${scanId}:${ingredientKey(n)}`);
+        ev(n, 'observed', day, 12, displayQty(s.qty), `${scanId}:${ingredientKey(n)}`);
       }
     }
 
     // ── corrections / waste / removals (afternoon) ───────────────────────
-    if (day === 30) correct('Eggs', -2, 'count', day); // recount finds two fewer
-    if (day === 22) correct('Butter', 1, 'count', day); // found an extra stick
-    if (day === 55) correct('Rice', 300, 'g', day); // half-bag behind the shelf
+    if (day === 30) correct('Eggs', -2, day); // recount finds two fewer
+    if (day === 22) correct('Butter', 1, day); // found an extra stick
+    if (day === 55) correct('Rice', 300, day); // half-bag behind the shelf
     if (day === 24) discard('Greek Yogurt', day); // expired — wasted, not eaten
     if (day === 9) remove('Old Takeout', day); // tossed, no waste tracking
 
@@ -425,24 +416,24 @@ export function generateSimulation(seed = 42): Simulation {
     const shopDay = dow === 5 && !SKIPPED_SHOP_DAYS.has(day);
     if (shopDay) {
       const eggs = stockOf('egg')!;
-      if (eggs.qty <= 4) buy('Eggs', 12, 'count', day, shopId);
-      buy('Milk', 1, 'bottle', day, shopId); // weekly milk
+      if (eggs.qty <= 4) buy('Eggs', 12, day, shopId);
+      buy('Milk', 1, day, shopId); // weekly milk
       const chicken = stockOf('chicken breast')!;
-      if (chicken.qty < 400) buy('Chicken Breast', 1, 'kg', day, shopId);
+      if (chicken.qty < 400) buy('Chicken Breast', 1000, day, shopId);
       const rice = stockOf('rice')!;
-      if (rice.qty < 500) buy('Rice', 2, 'kg', day, shopId); // bulk again
+      if (rice.qty < 500) buy('Rice', 2000, day, shopId); // bulk again
     }
     if (day === nextBananaDay) {
       // Irregular fruit purchases — 4–11 days apart, sometimes while stocked.
-      buy('Bananas', 1, 'bunch', day, id('fruit'), 17);
+      buy('Bananas', 1, day, id('fruit'), 17);
       nextBananaDay = day + 4 + Math.floor(rand() * 8);
     }
-    if (day === 1) buy('Rice', 5, 'kg', day, id('bulk'), 18); // bulk rice
-    if (day === 10) buy('Olive Oil', 1, 'bottle', day, shopId);
-    if (day === 8 || day === 40) buy('Pasta', 2, 'pack', day, shopId);
-    if (day === 15) buy('Greek Yogurt', 4, 'count', day, shopId);
-    if (day === 20) buy('Butter', 2, 'count', day, shopId);
-    if (day === 4) buy('Old Takeout', 1, 'count', day, id('takeout'));
+    if (day === 1) buy('Rice', 5000, day, id('bulk'), 18); // bulk rice
+    if (day === 10) buy('Olive Oil', 1, day, shopId);
+    if (day === 8 || day === 40) buy('Pasta', 2, day, shopId);
+    if (day === 15) buy('Greek Yogurt', 4, day, shopId);
+    if (day === 20) buy('Butter', 2, day, shopId);
+    if (day === 4) buy('Old Takeout', 1, day, id('takeout'));
   }
 
   events.sort((a, b) => a.at.localeCompare(b.at));
@@ -462,7 +453,7 @@ export function generateSimulation(seed = 42): Simulation {
     products: Object.fromEntries(
       [...stock.entries()].map(([k, s]) => [
         k,
-        { name: s.name, category: s.category, unit: s.unit, location: s.location },
+        { name: s.name, category: s.category, location: s.location },
       ]),
     ),
   };
@@ -496,7 +487,6 @@ export function sliceSimulation(sim: Simulation, now: Date): SimulationSlice {
       name: m.name,
       category: m.category,
       quantity: displayQty(b.qty),
-      unit: m.unit,
       lowAt: 1,
       location: m.location,
       staple: false,

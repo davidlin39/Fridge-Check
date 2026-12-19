@@ -21,7 +21,6 @@ import type {
   ScanRecord,
   ShoppingListItem,
   StorageLocation,
-  Unit,
 } from '@/domain/types';
 
 export const invToRow = (userId: string, it: InventoryItem) => ({
@@ -30,7 +29,6 @@ export const invToRow = (userId: string, it: InventoryItem) => ({
   name: it.name,
   category: it.category,
   quantity: it.quantity,
-  unit: it.unit,
   low_at: it.lowAt,
   location: it.location,
   staple: it.staple,
@@ -43,7 +41,6 @@ export const invFromRow = (r: Record<string, unknown>): InventoryItem => ({
   name: r.name as string,
   category: r.category as Category,
   quantity: r.quantity as number,
-  unit: r.unit as Unit,
   lowAt: r.low_at as number,
   location: r.location as StorageLocation,
   staple: r.staple as boolean,
@@ -57,7 +54,6 @@ export const listToRow = (userId: string, it: ShoppingListItem) => ({
   name: it.name,
   category: it.category,
   quantity: it.quantity,
-  unit: it.unit,
   checked: it.checked,
   source: it.source,
   reason: it.reason ?? null,
@@ -70,7 +66,6 @@ export const listFromRow = (r: Record<string, unknown>): ShoppingListItem => ({
   name: r.name as string,
   category: r.category as Category,
   quantity: r.quantity as number,
-  unit: r.unit as Unit,
   checked: r.checked as boolean,
   source: r.source as ShoppingListItem['source'],
   reason: (r.reason as string | null) ?? undefined,
@@ -100,7 +95,6 @@ export const purchaseToRow = (userId: string, p: Purchase) => ({
   name: p.name,
   category: p.category,
   quantity: p.quantity,
-  unit: p.unit,
   purchased_at: p.purchasedAt,
 });
 
@@ -109,7 +103,6 @@ export const purchaseFromRow = (r: Record<string, unknown>): Purchase => ({
   name: r.name as string,
   category: r.category as Category,
   quantity: r.quantity as number,
-  unit: r.unit as Unit,
   batchId: r.batch_id as string,
   purchasedAt: r.purchased_at as string,
 });
@@ -142,7 +135,6 @@ export const prefToRow = (userId: string, p: IngredientPreference) => ({
   display_name: p.displayName,
   preference: p.preference ?? null,
   preferred_quantity: p.preferredQuantity ?? null,
-  preferred_unit: p.preferredUnit ?? null,
   dismissed_until: p.dismissedUntil ?? null,
   created_at: p.createdAt,
   updated_at: p.updatedAt,
@@ -154,7 +146,6 @@ export const prefFromRow = (r: Record<string, unknown>): IngredientPreference =>
   displayName: r.display_name as string,
   preference: (r.preference as IngredientPreference['preference'] | null) ?? undefined,
   preferredQuantity: (r.preferred_quantity as number | null) ?? undefined,
-  preferredUnit: (r.preferred_unit as Unit | null) ?? undefined,
   dismissedUntil: (r.dismissed_until as string | null) ?? undefined,
   createdAt: r.created_at as string,
   updatedAt: r.updated_at as string,
@@ -214,7 +205,6 @@ export const eventToRow = (userId: string, e: InventoryEvent) => ({
   display_name: e.name,
   kind: e.kind,
   quantity: e.quantity ?? null,
-  unit: e.unit ?? null,
   source_id: e.sourceId ?? '',
   occurred_at: e.at,
 });
@@ -225,7 +215,6 @@ export const eventFromRow = (r: Record<string, unknown>): InventoryEvent => ({
   name: r.display_name as string,
   kind: r.kind as InventoryEvent['kind'],
   quantity: (r.quantity as number | null) ?? undefined,
-  unit: (r.unit as Unit | null) ?? undefined,
   sourceId: (r.source_id as string | null) || undefined,
   at: r.occurred_at as string,
 });
@@ -259,7 +248,6 @@ export const snapshotToRow = (userId: string, s: PredictionSnapshot) => ({
   predicted_at: s.predictedAt,
   predicted_depletion_at: s.predictedDepletionAt ?? null,
   daily_rate: s.dailyRate ?? null,
-  unit: s.unit,
   resolved_at: s.resolvedAt ?? null,
   outcome: s.outcome ?? null,
 });
@@ -271,7 +259,6 @@ export const snapshotFromRow = (r: Record<string, unknown>): PredictionSnapshot 
   predictedAt: r.predicted_at as string,
   predictedDepletionAt: (r.predicted_depletion_at as string | null) ?? null,
   dailyRate: (r.daily_rate as number | null) ?? null,
-  unit: r.unit as Unit,
   resolvedAt: (r.resolved_at as string | null) ?? undefined,
   outcome: (r.outcome as PredictionSnapshot['outcome'] | null) ?? undefined,
 });
@@ -344,7 +331,6 @@ export function remapLegacy(
       ...p,
       id: genId(),
       quantity: p.quantity ?? 1,
-      unit: p.unit ?? 'count',
       batchId: batch,
     })),
     savedRecipes: [],

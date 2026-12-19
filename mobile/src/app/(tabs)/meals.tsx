@@ -36,7 +36,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { mealImage } from '@/data/food-images';
-import { UNIT_LABELS } from '@/domain/categories';
 import {
   displayQty,
   ingredientKey,
@@ -261,7 +260,6 @@ export default function MealsScreen() {
         r.ingredient.name,
         r.ingredient.category,
         displayQty(r.missing!),
-        r.ingredient.unit,
         'meal',
         `For ${scaled.name}`,
       ),
@@ -552,7 +550,7 @@ function DetailCard({
                   {r.ingredient.optional ? ' (optional)' : ''}
                 </Text>
                 <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
-                  Need {displayQty(r.ingredient.quantity)} {UNIT_LABELS[r.ingredient.unit]}
+                  Need {displayQty(r.ingredient.quantity)}
                   {r.have !== null ? ` · have ${displayQty(r.have)}` : ' · amount unconfirmed'}
                   {r.missing !== null && r.missing > 0 ? ` · missing ${displayQty(r.missing)}` : ''}
                 </Text>

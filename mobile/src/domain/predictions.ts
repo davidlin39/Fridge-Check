@@ -29,7 +29,7 @@
  * Cooked entries are excluded.
  */
 
-import { convertQuantity, displayQty, ingredientKey, toBase, fromBase } from './matching';
+import { displayQty, ingredientKey } from './matching';
 import { dayDate } from './planner';
 import type {
   Category,
@@ -42,7 +42,6 @@ import type {
   Purchase,
   ScanRecord,
   ShoppingListItem,
-  Unit,
 } from './types';
 
 export const DAY_MS = 86_400_000;
@@ -105,7 +104,6 @@ export function deriveEvents(args: {
       name: p.name,
       kind: 'purchased',
       quantity: p.quantity,
-      unit: p.unit,
       // Row-scoped so two same-ingredient rows in a batch both count.
       sourceId: `${p.batchId ?? 'single'}:${p.id}`,
       at: p.purchasedAt,
@@ -120,7 +118,6 @@ export function deriveEvents(args: {
         name: ing.name,
         kind: 'consumed',
         quantity: ing.quantity,
-        unit: ing.unit,
         sourceId: `${c.batchId}:${ingredientKey(ing.name)}`,
         at: c.cookedAt,
       });
@@ -135,7 +132,6 @@ export function deriveEvents(args: {
         name: d.name,
         kind: 'observed',
         quantity: d.quantity ?? undefined,
-        unit: d.unit,
         sourceId: `${s.id}:${ingredientKey(d.name)}`,
         at: s.createdAt,
       });
@@ -179,7 +175,6 @@ export function consumptionRate(
         e.key === key &&
         e.kind === 'consumed' &&
         e.quantity !== undefined &&
-        e.unit !== undefined &&
         e.quantity > 0 &&
         new Date(e.at).getTime() >= cutoff,
     )
@@ -193,7 +188,7 @@ export function consumptionRate(
       0.25, // same-day consumption is a burst, not an infinite rate
       (new Date(ev[i].at).getTime() - new Date(ev[i - 1].at).getTime()) / DAY_MS,
     );
-    rates.push(toBase(ev[i].quantity!, ev[i].unit!) / gapDays);
+    rates.push(ev[i].quantity! / gapDays);
   }
 
   let rate = rates[0];
@@ -276,10 +271,9 @@ export interface IngredientPrediction {
   key: string;
   name: string;
   category: Category;
-  unit: Unit;
-  /** Stock on hand in `unit`; null with no inventory row. */
+  /** Stock on hand; null with no inventory row. */
   currentQty: number | null;
-  /** Smoothed consumption in `unit`/day; null when unmeasurable. */
+  /** Smoothed consumption per day; null when unmeasurable. */
   dailyRate: number | null;
   /** currentQty / dailyRate — consumption-driven depletion. */
   daysRemaining: number | null;
@@ -308,7 +302,6 @@ interface UpcomingDraw {
 function upcomingDraws(
   plans: MealPlan[],
   key: string,
-  invUnit: Unit,
   todayIso: string,
 ): UpcomingDraw[] {
   const draws = new Map<string, { base: number; meals: string[] }>();
@@ -320,11 +313,8 @@ function upcomingDraws(
       const factor = entry.servings / Math.max(1, entry.meal.servings);
       for (const ing of entry.meal.ingredients) {
         if (ing.optional || ingredientKey(ing.name) !== key) continue;
-        const base = toBase(ing.quantity * factor, ing.unit);
-        // Incompatible units can't draw against this balance — note via
-        // zero-base skip; availability UI already flags 'uncertain'.
+        const base = ing.quantity * factor;
         if (!Number.isFinite(base) || base <= 0) continue;
-        if (convertQuantity(1, ing.unit, invUnit) === null) continue;
         const row = draws.get(date) ?? { base: 0, meals: [] };
         row.base += base;
         if (!row.meals.includes(entry.meal.name)) row.meals.push(entry.meal.name);
@@ -348,7 +338,6 @@ export function earliestMealShortage(
   dailyRateBase: number | null,
   draws: UpcomingDraw[],
   todayIso: string,
-  invUnit: Unit,
 ): MealShortage | null {
   let balance = balanceBase;
   let prev = todayIso;
@@ -364,7 +353,7 @@ export function earliestMealShortage(
       return {
         at: draw.date,
         mealName: draw.mealName,
-        shortBy: displayQty(fromBase(Math.abs(balance), invUnit)),
+        shortBy: displayQty(Math.abs(balance)),
       };
     }
     prev = draw.date;
@@ -440,36 +429,25 @@ export function predictIngredients(args: {
   for (const [key, rawName] of keys) {
     const invItems = args.inventory.filter((it) => ingredientKey(it.name) === key);
     const invItem = invItems[0];
-    const unit: Unit = invItem?.unit ?? lastEventUnit(events, key) ?? 'count';
     const name = invItem?.name ?? rawName;
     const category: Category = invItem?.category ?? lastEventCategory(args, key) ?? 'other';
 
-    // Stock on hand, converted into the display unit.
     let currentQty: number | null = null;
     if (invItems.length) {
-      currentQty = 0;
-      for (const it of invItems) {
-        const q = convertQuantity(it.quantity, it.unit, unit);
-        if (q === null) {
-          currentQty = null; // mixed incompatible units — can't total
-          break;
-        }
-        currentQty += q;
-      }
+      currentQty = invItems.reduce((sum, it) => sum + it.quantity, 0);
     }
 
     const rate = consumptionRate(events, key, now, cfg);
-    const dailyRate = rate ? fromBase(rate.dailyRateBase, unit) : null;
+    const dailyRate = rate ? rate.dailyRateBase : null;
     const cadence = purchaseCadence(key, args.purchases, now);
 
-    const balanceBase =
-      currentQty !== null ? toBase(currentQty, unit) : 0;
-    const draws = upcomingDraws(args.plans, key, unit, todayIso);
+    const balanceBase = currentQty ?? 0;
+    const draws = upcomingDraws(args.plans, key, todayIso);
     const shortage =
       invItems.length > 0
-        ? earliestMealShortage(balanceBase, rate?.dailyRateBase ?? null, draws, todayIso, unit)
+        ? earliestMealShortage(balanceBase, rate?.dailyRateBase ?? null, draws, todayIso)
         : draws.length
-          ? { at: draws[0].date, mealName: draws[0].mealName, shortBy: displayQty(fromBase(draws[0].base, unit)) }
+          ? { at: draws[0].date, mealName: draws[0].mealName, shortBy: displayQty(draws[0].base) }
           : null;
 
     const daysRemaining =
@@ -484,7 +462,7 @@ export function predictIngredients(args: {
       const needed = dailyRate * (args.prefs.coverageDays + args.prefs.safetyDays);
       const onList = args.list
         .filter((it) => !it.checked && ingredientKey(it.name) === key)
-        .reduce((a, it) => a + (convertQuantity(it.quantity, it.unit, unit) ?? 0), 0);
+        .reduce((a, it) => a + it.quantity, 0);
       suggestedQty = Math.max(0, needed - (currentQty ?? 0) - onList);
     } else if (cadence && (currentQty === null || currentQty <= 0)) {
       suggestedQty = 1; // cadence-only restock — minimal honest suggestion
@@ -494,7 +472,6 @@ export function predictIngredients(args: {
       key,
       name,
       category,
-      unit,
       currentQty,
       dailyRate,
       daysRemaining,
@@ -503,17 +480,10 @@ export function predictIngredients(args: {
       shortage,
       suggestedQty: displayQty(suggestedQty),
       confidence: confidenceFor({ rate, cadence, hasStock: invItems.length > 0, now }),
-      explanation: explainPrediction({ rate, cadence, shortage, daysRemaining, name, unit }),
+      explanation: explainPrediction({ rate, cadence, shortage, daysRemaining, name }),
     });
   }
   return out;
-}
-
-function lastEventUnit(events: InventoryEvent[], key: string): Unit | undefined {
-  for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i].key === key && events[i].unit) return events[i].unit;
-  }
-  return undefined;
 }
 
 function lastEventCategory(
@@ -536,7 +506,6 @@ function explainPrediction(args: {
   shortage: MealShortage | null;
   daysRemaining: number | null;
   name: string;
-  unit: Unit;
 }): string {
   const bits: string[] = [];
   if (args.rate) {
@@ -547,9 +516,7 @@ function explainPrediction(args: {
     bits.push(`You usually buy ${args.name} every ~${Math.round(args.cadence.intervalDays)} days`);
   }
   if (args.shortage) {
-    bits.push(
-      `Your upcoming ${args.shortage.mealName} needs ${args.shortage.shortBy} more ${args.unit}`,
-    );
+    bits.push(`Your upcoming ${args.shortage.mealName} needs ${args.shortage.shortBy} more`);
   }
   if (!bits.length && args.daysRemaining !== null) {
     bits.push('Estimated from recent activity');
@@ -668,7 +635,7 @@ export function plannedNotifications(
           kind: 'meal-shortage',
           fireAt: fire.toISOString(),
           title: `${p.shortage.mealName} needs ${p.name}`,
-          body: `Planned for ${p.shortage.at} — you're short ~${p.shortage.shortBy} ${p.unit}.`,
+          body: `Planned for ${p.shortage.at} — you're short ~${p.shortage.shortBy}.`,
         });
       }
     }
@@ -708,19 +675,18 @@ export function consumptionTotals(
   events: InventoryEvent[],
   windowDays: number,
   now: Date,
-): { key: string; name: string; qty: number; unit: Unit }[] {
+): { key: string; name: string; qty: number }[] {
   const cutoff = now.getTime() - windowDays * DAY_MS;
-  const totals = new Map<string, { name: string; base: number; unit: Unit }>();
+  const totals = new Map<string, { name: string; base: number }>();
   for (const e of events) {
-    if (e.kind !== 'consumed' || !e.quantity || !e.unit) continue;
+    if (e.kind !== 'consumed' || !e.quantity) continue;
     if (new Date(e.at).getTime() < cutoff) continue;
-    const row = totals.get(e.key) ?? { name: e.name, base: 0, unit: e.unit };
-    row.base += toBase(e.quantity, e.unit);
-    row.unit = e.unit;
+    const row = totals.get(e.key) ?? { name: e.name, base: 0 };
+    row.base += e.quantity;
     totals.set(e.key, row);
   }
   return [...totals.entries()]
-    .map(([key, v]) => ({ key, name: v.name, qty: displayQty(fromBase(v.base, v.unit)), unit: v.unit }))
+    .map(([key, v]) => ({ key, name: v.name, qty: displayQty(v.base) }))
     .sort((a, b) => b.qty - a.qty);
 }
 
@@ -817,7 +783,6 @@ export function snapshotsToRecord(
       predictedAt: now.toISOString(),
       predictedDepletionAt: p.depletionAt,
       dailyRate: p.dailyRate,
-      unit: p.unit,
     }));
 }
 
@@ -916,10 +881,9 @@ export function evaluateSnapshots(
           e.kind === 'consumed' &&
           e.at > s.predictedAt &&
           e.at <= s.resolvedAt! &&
-          e.quantity !== undefined &&
-          e.unit !== undefined,
+          e.quantity !== undefined,
       )
-      .reduce((a, e) => a + (convertQuantity(e.quantity!, e.unit!, s.unit) ?? 0), 0);
+      .reduce((a, e) => a + e.quantity!, 0);
     rateErrors.push(Math.abs(s.dailyRate - consumed / elapsedDays));
   }
   const rateMae = rateErrors.length

@@ -16,25 +16,6 @@ export type Category =
   | 'takeout'
   | 'other';
 
-export type Unit =
-  | 'count'
-  | 'pack'
-  | 'bunch'
-  | 'can'
-  | 'bottle'
-  | 'dozen'
-  | 'g'
-  | 'kg'
-  | 'oz'
-  | 'lb'
-  | 'ml'
-  | 'l'
-  | 'cup'
-  | 'tbsp'
-  | 'tsp'
-  | 'clove'
-  | 'slice';
-
 export type StockStatus = 'in-stock' | 'low' | 'out';
 
 export type StorageLocation = 'fridge' | 'freezer' | 'pantry';
@@ -44,7 +25,6 @@ export interface InventoryItem {
   name: string;
   category: Category;
   quantity: number;
-  unit: Unit;
   /** Quantity at or below which the item counts as low. Defaults to 1. */
   lowAt: number;
   location: StorageLocation;
@@ -62,7 +42,6 @@ export interface ShoppingListItem {
   name: string;
   category: Category;
   quantity: number;
-  unit: Unit;
   checked: boolean;
   source: ShoppingSource;
   /** Human-readable reason the item is on the list, e.g. "Running low". */
@@ -79,7 +58,6 @@ export interface DetectedItem {
   confidence: number;
   /** Null when the model couldn't estimate an amount — never invented. */
   quantity: number | null;
-  unit: Unit;
   /** Backend-suggested storage location, when it had a guess. */
   location?: StorageLocation;
   /** True when the quantity is unknown and needs a human glance. */
@@ -99,7 +77,6 @@ export interface MealIngredient {
   name: string;
   category: Category;
   quantity: number;
-  unit: Unit;
   /** Optional/finishing ingredient — never auto-added to the list. */
   optional?: boolean;
   /** True when the quantity was inferred/unreliable — ask before buying. */
@@ -138,7 +115,6 @@ export interface IngredientPreference {
   preference?: IngredientPreferenceKind;
   /** Suggested restock amount when the user set one. */
   preferredQuantity?: number;
-  preferredUnit?: Unit;
   /** ISO timestamp — dismissed recommendations hide until then. */
   dismissedUntil?: string;
   createdAt: string;
@@ -150,7 +126,6 @@ export interface Purchase {
   name: string;
   category: Category;
   quantity: number;
-  unit: Unit;
   /** Groups purchases made in one checkout — the idempotency key for sync. */
   batchId?: string;
   purchasedAt: string;
@@ -165,6 +140,8 @@ export interface MealPlanEntry {
   /** 0 = Monday … 6 = Sunday, relative to the plan's weekStart. */
   day: number;
   slot: MealSlot;
+  /** Optional scheduled time in 24-hour "HH:MM" format (defaults to slot time). */
+  time?: string;
   /** Snapshot of the recipe at plan time (scaled when cooked). */
   meal: Meal;
   servings: number;
@@ -223,9 +200,8 @@ export interface InventoryEvent {
   /** Display name at the time of the event. */
   name: string;
   kind: InventoryEventKind;
-  /** Absolute quantity involved, in `unit` (positive number). */
+  /** Absolute quantity involved (positive number). */
   quantity?: number;
-  unit?: Unit;
   /** Origin record — batchId for purchased/consumed, scan id for observed;
    * lets derived events dedupe against stored ones. */
   sourceId?: string;
@@ -257,9 +233,8 @@ export interface PredictionSnapshot {
   predictedAt: string;
   /** Predicted depletion date (ISO), null when only a rate was forecast. */
   predictedDepletionAt: string | null;
-  /** Predicted daily consumption in `unit`. */
+  /** Predicted daily consumption rate. */
   dailyRate: number | null;
-  unit: Unit;
   /** Set once a confirmed outcome resolves the prediction. */
   resolvedAt?: string;
   outcome?: 'depleted' | 'invalidated';

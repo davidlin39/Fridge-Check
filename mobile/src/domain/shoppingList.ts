@@ -6,11 +6,11 @@
 import { CATEGORY_ORDER } from './categories';
 import { normalizeName } from './inventory';
 import { normalizeIngredient } from './personalization';
-import type { Category, ShoppingListItem, ShoppingSource, Unit } from './types';
+import type { Category, ShoppingListItem, ShoppingSource } from './types';
 
 export type ListDraft = Pick<
   ShoppingListItem,
-  'name' | 'category' | 'quantity' | 'unit' | 'source'
+  'name' | 'category' | 'quantity' | 'source'
 > &
   Partial<Pick<ShoppingListItem, 'reason' | 'contributions'>>;
 
@@ -146,9 +146,8 @@ export function toDraft(
   name: string,
   category: Category,
   quantity: number,
-  unit: Unit,
   source: ShoppingSource,
   reason?: string,
 ): ListDraft {
-  return { name, category, quantity, unit, source, reason };
+  return { name, category, quantity, source, reason };
 }

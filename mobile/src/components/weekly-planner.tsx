@@ -13,9 +13,13 @@ import { mealImage } from '@/data/food-images';
 import { MEAL_CATALOG } from '@/domain/meals';
 import {
   DAY_LABELS,
+  DEFAULT_SLOT_TIME,
   dayDate,
+  entryTime,
+  formatTime12h,
   mealTotalMinutes,
   planForWeek,
+  shiftTimeMinutes,
   shiftWeek,
   weekStartMonday,
 } from '@/domain/planner';
@@ -28,20 +32,17 @@ type PlannerView = 'day' | 'week';
 interface SlotMeta {
   slot: MealSlot;
   label: string;
-  time: string;
-  shortTime: string;
+  defaultTime: string;
   icon: keyof typeof Ionicons.glyphMap;
   tint: string;
   accent: string;
 }
 
-/** Chronological meal timeslots across a day. */
-const TIMELINE_SLOTS: SlotMeta[] = [
+const SLOT_META_LIST: SlotMeta[] = [
   {
     slot: 'breakfast',
     label: 'Breakfast',
-    time: '8:00 AM',
-    shortTime: '8 AM',
+    defaultTime: DEFAULT_SLOT_TIME.breakfast,
     icon: 'sunny-outline',
     tint: '#FFF3D6',
     accent: '#9A6700',
@@ -49,8 +50,7 @@ const TIMELINE_SLOTS: SlotMeta[] = [
   {
     slot: 'lunch',
     label: 'Lunch',
-    time: '12:30 PM',
-    shortTime: '12:30 PM',
+    defaultTime: DEFAULT_SLOT_TIME.lunch,
     icon: 'restaurant-outline',
     tint: '#E4F2E4',
     accent: '#2D6A4F',
@@ -58,8 +58,7 @@ const TIMELINE_SLOTS: SlotMeta[] = [
   {
     slot: 'snack',
     label: 'Snack',
-    time: '3:30 PM',
-    shortTime: '3:30 PM',
+    defaultTime: DEFAULT_SLOT_TIME.snack,
     icon: 'cafe-outline',
     tint: '#FBE9F0',
     accent: '#A2386B',
@@ -67,13 +66,41 @@ const TIMELINE_SLOTS: SlotMeta[] = [
   {
     slot: 'dinner',
     label: 'Dinner',
-    time: '7:00 PM',
-    shortTime: '7 PM',
+    defaultTime: DEFAULT_SLOT_TIME.dinner,
     icon: 'moon-outline',
     tint: '#E7E3F4',
     accent: '#5B4B9E',
   },
 ];
+
+const SLOT_META: Record<MealSlot, SlotMeta> = {
+  breakfast: SLOT_META_LIST[0],
+  lunch: SLOT_META_LIST[1],
+  snack: SLOT_META_LIST[2],
+  dinner: SLOT_META_LIST[3],
+};
+
+const QUICK_TIMES = [
+  '07:00',
+  '08:00',
+  '09:30',
+  '10:30',
+  '12:00',
+  '12:30',
+  '14:00',
+  '15:30',
+  '17:00',
+  '18:30',
+  '19:00',
+  '20:30',
+  '21:30',
+];
+
+const SNACK_DEFAULT_TIMES = ['15:30', '10:30', '20:30', '17:00', '14:00'];
+
+function nextSnackTime(existingCount: number): string {
+  return SNACK_DEFAULT_TIMES[existingCount % SNACK_DEFAULT_TIMES.length];
+}
 
 function todayDayIndex(): number {
   const dow = new Date().getDay();
@@ -93,6 +120,18 @@ function formatLongDay(iso: string): string {
   });
 }
 
+function shortTimeLabel(hhmm: string): string {
+  const formatted = formatTime12h(hhmm);
+  return formatted.replace(':00 ', ' ');
+}
+
+interface TimelineItem {
+  key: string;
+  slot: MealSlot;
+  time: string;
+  entry?: MealPlanEntry;
+}
+
 export interface WeeklyPlannerProps {
   /** Optional callback when a user taps a planned meal card to inspect it. */
   onSelectMeal?: (meal: Meal) => void;
@@ -105,6 +144,7 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
     planMeal,
     removePlannedMeal,
     setPlannedServings,
+    setPlannedTime,
     markCooked,
     generateShoppingList,
   } = useAppStore();
@@ -115,8 +155,13 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
   const [weekStart, setWeekStart] = useState(currentWeekStart);
   const [selectedDay, setSelectedDay] = useState(todayIdx);
   const [viewMode, setViewMode] = useState<PlannerView>('day');
-  const [pickingSlot, setPickingSlot] = useState<{ day: number; slot: MealSlot } | null>(null);
+  const [pickerState, setPickerState] = useState<{
+    day: number;
+    slot: MealSlot;
+    time: string;
+  } | null>(null);
   const [recipeQuery, setRecipeQuery] = useState('');
+  const [editingTimeEntryId, setEditingTimeEntryId] = useState<string | null>(null);
   const [confirmEntry, setConfirmEntry] = useState<MealPlanEntry | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -147,8 +192,51 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
     return q ? list.filter((m) => m.name.toLowerCase().includes(q)) : list;
   }, [state.savedRecipes, recipeQuery]);
 
-  const entryFor = (day: number, slot: MealSlot) =>
-    entries.find((e) => e.day === day && e.slot === slot);
+  const entriesForSlot = (day: number, slot: MealSlot) =>
+    entries
+      .filter((e) => e.day === day && e.slot === slot)
+      .sort((a, b) => entryTime(a).localeCompare(entryTime(b)));
+
+  const openPicker = (day: number, slot: MealSlot) => {
+    const snacksToday = entries.filter((e) => e.day === day && e.slot === 'snack').length;
+    const defaultTime =
+      slot === 'snack' ? nextSnackTime(snacksToday) : DEFAULT_SLOT_TIME[slot];
+    setPickerState({ day, slot, time: defaultTime });
+    setEditingTimeEntryId(null);
+    setRecipeQuery('');
+  };
+
+  /** Chronological timeline items for the selected day (all planned meals + empty core slots). */
+  const dayTimeline = useMemo<TimelineItem[]>(() => {
+    const dayEntries = entries.filter((e) => e.day === selectedDay);
+    const items: TimelineItem[] = dayEntries.map((e) => ({
+      key: e.id,
+      slot: e.slot,
+      time: entryTime(e),
+      entry: e,
+    }));
+
+    const coreSlots: MealSlot[] = ['breakfast', 'lunch', 'dinner'];
+    for (const slot of coreSlots) {
+      if (!dayEntries.some((e) => e.slot === slot)) {
+        items.push({
+          key: `empty-${slot}`,
+          slot,
+          time: DEFAULT_SLOT_TIME[slot],
+        });
+      }
+    }
+
+    if (!dayEntries.some((e) => e.slot === 'snack')) {
+      items.push({
+        key: 'empty-snack',
+        slot: 'snack',
+        time: DEFAULT_SLOT_TIME.snack,
+      });
+    }
+
+    return items.sort((a, b) => a.time.localeCompare(b.time));
+  }, [entries, selectedDay]);
 
   const uncookedCount = entries.filter((e) => !e.cookedAt).length;
 
@@ -163,9 +251,26 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
   };
 
   const handlePickRecipe = (meal: Meal) => {
-    if (!pickingSlot) return;
-    planMeal(meal, weekStart, pickingSlot.day, pickingSlot.slot, meal.servings);
-    setPickingSlot(null);
+    if (!pickerState) return;
+    planMeal(meal, weekStart, pickerState.day, pickerState.slot, meal.servings, pickerState.time);
+    setPickerState(null);
+    setRecipeQuery('');
+  };
+
+  const handleQuickAddCustom = () => {
+    if (!pickerState) return;
+    const name = recipeQuery.trim();
+    if (!name) return;
+    const customMeal: Meal = {
+      id: `custom-${Date.now()}`,
+      name,
+      servings: 1,
+      prepMinutes: 0,
+      source: 'saved',
+      ingredients: [],
+    };
+    planMeal(customMeal, weekStart, pickerState.day, pickerState.slot, 1, pickerState.time);
+    setPickerState(null);
     setRecipeQuery('');
   };
 
@@ -182,7 +287,8 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
               accessibilityLabel="Previous week"
               onPress={() => {
                 setWeekStart((w) => shiftWeek(w, -1));
-                setPickingSlot(null);
+                setPickerState(null);
+                setEditingTimeEntryId(null);
               }}
               style={[styles.iconBtn, { backgroundColor: theme.backgroundElement }]}
               hitSlop={6}>
@@ -201,7 +307,8 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
               accessibilityLabel="Next week"
               onPress={() => {
                 setWeekStart((w) => shiftWeek(w, 1));
-                setPickingSlot(null);
+                setPickerState(null);
+                setEditingTimeEntryId(null);
               }}
               style={[styles.iconBtn, { backgroundColor: theme.backgroundElement }]}
               hitSlop={6}>
@@ -264,7 +371,8 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
                 onPress={() => {
                   setSelectedDay(day);
                   setViewMode('day');
-                  setPickingSlot(null);
+                  setPickerState(null);
+                  setEditingTimeEntryId(null);
                 }}
                 style={[
                   styles.dayCell,
@@ -308,8 +416,8 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
                   {formatDayNumber(iso)}
                 </Text>
                 <View style={styles.slotPips}>
-                  {TIMELINE_SLOTS.map((s) => {
-                    const filled = Boolean(entryFor(day, s.slot));
+                  {SLOT_META_LIST.map((s) => {
+                    const filled = entriesForSlot(day, s.slot).length > 0;
                     return (
                       <View
                         key={s.slot}
@@ -360,39 +468,133 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
         />
       )}
 
-      {/* Inline quick-pick recipe chooser when tapping an empty timeslot */}
-      {pickingSlot && (
+      {/* Inline meal/snack composer: pick slot, time, and recipe or custom meal name */}
+      {pickerState && (
         <Card style={[styles.pickerCard, { borderColor: Brand.green500 }]}>
           <View style={styles.pickerHeader}>
             <Text style={[styles.pickerTitle, { color: theme.text }]}>
-              Add {TIMELINE_SLOTS.find((s) => s.slot === pickingSlot.slot)?.label} ·{' '}
-              {DAY_LABELS[pickingSlot.day]}
+              Add {SLOT_META[pickerState.slot].label} · {DAY_LABELS[pickerState.day]}
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Close recipe picker"
+              accessibilityLabel="Close meal picker"
               onPress={() => {
-                setPickingSlot(null);
+                setPickerState(null);
                 setRecipeQuery('');
               }}
               hitSlop={8}>
               <Ionicons name="close" size={18} color={theme.textSecondary} />
             </Pressable>
           </View>
-          <TextInput
-            value={recipeQuery}
-            onChangeText={setRecipeQuery}
-            placeholder="Filter recipes…"
-            placeholderTextColor={theme.textSecondary}
-            style={[
-              styles.pickerSearch,
-              {
-                color: theme.text,
-                borderColor: theme.border,
-                backgroundColor: theme.background,
-              },
-            ]}
-          />
+
+          {/* Slot selector */}
+          <View style={styles.pickerSlotRow}>
+            {SLOT_META_LIST.map((s) => {
+              const active = pickerState.slot === s.slot;
+              return (
+                <Pressable
+                  key={s.slot}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    const snacksToday = entries.filter(
+                      (e) => e.day === pickerState.day && e.slot === 'snack',
+                    ).length;
+                    setPickerState({
+                      ...pickerState,
+                      slot: s.slot,
+                      time:
+                        s.slot === 'snack'
+                          ? nextSnackTime(snacksToday)
+                          : DEFAULT_SLOT_TIME[s.slot],
+                    });
+                  }}
+                  style={[
+                    styles.pickerSlotChip,
+                    {
+                      backgroundColor: active ? s.tint : theme.backgroundElement,
+                      borderColor: active ? s.accent : theme.border,
+                    },
+                  ]}>
+                  <Ionicons
+                    name={s.icon}
+                    size={13}
+                    color={active ? s.accent : theme.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.pickerSlotText,
+                      { color: active ? s.accent : theme.textSecondary },
+                    ]}>
+                    {s.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Time selector */}
+          <View style={styles.pickerTimeRow}>
+            <View style={styles.timeStepper}>
+              <Ionicons name="time-outline" size={15} color={theme.textSecondary} />
+              <Text style={[styles.pickerTimeLabel, { color: theme.textSecondary }]}>Time</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="15 minutes earlier"
+                onPress={() =>
+                  setPickerState({
+                    ...pickerState,
+                    time: shiftTimeMinutes(pickerState.time, -15),
+                  })
+                }
+                style={[styles.timeStepBtn, { backgroundColor: theme.backgroundElement }]}>
+                <Text style={[styles.timeStepBtnText, { color: theme.text }]}>-15m</Text>
+              </Pressable>
+              <Text style={[styles.timeValueText, { color: theme.text }]}>
+                {formatTime12h(pickerState.time)}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="15 minutes later"
+                onPress={() =>
+                  setPickerState({
+                    ...pickerState,
+                    time: shiftTimeMinutes(pickerState.time, 15),
+                  })
+                }
+                style={[styles.timeStepBtn, { backgroundColor: theme.backgroundElement }]}>
+                <Text style={[styles.timeStepBtnText, { color: theme.text }]}>+15m</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={styles.pickerSearchRow}>
+            <TextInput
+              value={recipeQuery}
+              onChangeText={setRecipeQuery}
+              placeholder="Search recipes or type any meal/snack…"
+              placeholderTextColor={theme.textSecondary}
+              returnKeyType="done"
+              onSubmitEditing={handleQuickAddCustom}
+              style={[
+                styles.pickerSearch,
+                {
+                  color: theme.text,
+                  borderColor: theme.border,
+                  backgroundColor: theme.background,
+                },
+              ]}
+            />
+            {recipeQuery.trim().length > 0 && (
+              <Button
+                title="Add"
+                icon="add"
+                compact
+                onPress={handleQuickAddCustom}
+              />
+            )}
+          </View>
+
           <View style={styles.pickerList}>
             {recipePool.slice(0, 6).map((m, idx) => {
               const photo = mealImage(m.id);
@@ -430,7 +632,7 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
             })}
             {recipePool.length === 0 && (
               <Text style={[styles.pickerEmpty, { color: theme.textSecondary }]}>
-                No matching recipes. Search in Discover to generate one.
+                No saved recipe matches — tap Add above to schedule &ldquo;{recipeQuery.trim()}&rdquo;.
               </Text>
             )}
           </View>
@@ -438,28 +640,49 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
       )}
 
       {viewMode === 'day' ? (
-        /* Day Timeline View: chronological timeslots with time rail */
+        /* Day Timeline View: chronological meals & snacks with editable times */
         <View style={styles.timelineWrap}>
           <View style={styles.selectedDayHeader}>
-            <Text style={[styles.selectedDayTitle, { color: theme.text }]}>
-              {formatLongDay(selectedIso)}
-            </Text>
-            {isThisWeek && selectedDay === todayIdx && <Badge label="Today" tone="green" />}
+            <View style={styles.selectedDayLeft}>
+              <Text style={[styles.selectedDayTitle, { color: theme.text }]}>
+                {formatLongDay(selectedIso)}
+              </Text>
+              {isThisWeek && selectedDay === todayIdx && <Badge label="Today" tone="green" />}
+            </View>
+            <View style={styles.dayHeaderActions}>
+              <Button
+                title="Add snack"
+                variant="ghost"
+                icon="cafe-outline"
+                compact
+                onPress={() => openPicker(selectedDay, 'snack')}
+              />
+              <Button
+                title="Add meal"
+                icon="add"
+                compact
+                onPress={() => openPicker(selectedDay, 'dinner')}
+              />
+            </View>
           </View>
 
-          {TIMELINE_SLOTS.map((meta, idx) => {
-            const entry = entryFor(selectedDay, meta.slot);
-            const isLast = idx === TIMELINE_SLOTS.length - 1;
+          {dayTimeline.map((item, idx) => {
+            const meta = SLOT_META[item.slot];
+            const entry = item.entry;
+            const isLast = idx === dayTimeline.length - 1;
             const photo = entry ? mealImage(entry.meal.id) : undefined;
+            const isEditingTime = Boolean(entry && editingTimeEntryId === entry.id);
             const isPicking =
-              pickingSlot?.day === selectedDay && pickingSlot?.slot === meta.slot;
+              !entry &&
+              pickerState?.day === selectedDay &&
+              pickerState?.slot === item.slot;
 
             return (
-              <View key={meta.slot} style={styles.timelineRow}>
+              <View key={item.key} style={styles.timelineRow}>
                 {/* Left time rail */}
                 <View style={styles.timeRail}>
                   <Text style={[styles.timeText, { color: theme.textSecondary }]}>
-                    {meta.shortTime}
+                    {shortTimeLabel(item.time)}
                   </Text>
                   <View style={[styles.railDot, { backgroundColor: meta.accent }]} />
                   {!isLast && (
@@ -476,16 +699,28 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
                         { borderLeftWidth: 4, borderLeftColor: meta.accent },
                       ]}>
                       <View style={styles.slotCardTop}>
-                        <View style={[styles.slotPill, { backgroundColor: meta.tint }]}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Change time for ${entry.meal.name}`}
+                          onPress={() =>
+                            setEditingTimeEntryId(isEditingTime ? null : entry.id)
+                          }
+                          style={[styles.slotPill, { backgroundColor: meta.tint }]}>
                           <Ionicons name={meta.icon} size={12} color={meta.accent} />
                           <Text style={[styles.slotPillText, { color: meta.accent }]}>
-                            {meta.label} · {meta.time}
+                            {meta.label} · {formatTime12h(item.time)}
                           </Text>
-                        </View>
-                        {entry.cookedAt ? (
-                          <Badge label="Cooked" tone="green" />
-                        ) : (
-                          <View style={styles.entryActions}>
+                          <Ionicons
+                            name={isEditingTime ? 'chevron-up' : 'time-outline'}
+                            size={12}
+                            color={meta.accent}
+                          />
+                        </Pressable>
+
+                        <View style={styles.entryActions}>
+                          {entry.cookedAt ? (
+                            <Badge label="Cooked" tone="green" />
+                          ) : (
                             <Pressable
                               accessibilityRole="button"
                               accessibilityLabel={`Mark ${entry.meal.name} cooked`}
@@ -493,16 +728,99 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
                               onPress={() => setConfirmEntry(entry)}>
                               <Ionicons name="checkmark" size={15} color={Brand.green700} />
                             </Pressable>
+                          )}
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Delete ${entry.meal.name}`}
+                            style={[styles.miniBtn, { backgroundColor: '#FBE7E0' }]}
+                            onPress={() => {
+                              if (editingTimeEntryId === entry.id) setEditingTimeEntryId(null);
+                              removePlannedMeal(weekStart, entry.id);
+                            }}>
+                            <Ionicons name="trash-outline" size={14} color={Brand.red} />
+                          </Pressable>
+                        </View>
+                      </View>
+
+                      {isEditingTime && (
+                        <View
+                          style={[
+                            styles.timeEditorBox,
+                            {
+                              backgroundColor: theme.backgroundElement,
+                              borderColor: theme.border,
+                            },
+                          ]}>
+                          <View style={styles.timeStepper}>
                             <Pressable
                               accessibilityRole="button"
-                              accessibilityLabel={`Remove ${entry.meal.name}`}
-                              style={[styles.miniBtn, { backgroundColor: '#FBE7E0' }]}
-                              onPress={() => removePlannedMeal(weekStart, entry.id)}>
-                              <Ionicons name="close" size={15} color={Brand.red} />
+                              accessibilityLabel="Move 15 minutes earlier"
+                              onPress={() =>
+                                setPlannedTime(
+                                  weekStart,
+                                  entry.id,
+                                  shiftTimeMinutes(item.time, -15),
+                                )
+                              }
+                              style={[styles.timeStepBtn, { backgroundColor: theme.card }]}>
+                              <Text style={[styles.timeStepBtnText, { color: theme.text }]}>
+                                -15m
+                              </Text>
+                            </Pressable>
+                            <Text style={[styles.timeValueText, { color: theme.text }]}>
+                              {formatTime12h(item.time)}
+                            </Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel="Move 15 minutes later"
+                              onPress={() =>
+                                setPlannedTime(
+                                  weekStart,
+                                  entry.id,
+                                  shiftTimeMinutes(item.time, 15),
+                                )
+                              }
+                              style={[styles.timeStepBtn, { backgroundColor: theme.card }]}>
+                              <Text style={[styles.timeStepBtnText, { color: theme.text }]}>
+                                +15m
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => setEditingTimeEntryId(null)}
+                              style={styles.timeDoneBtn}>
+                              <Text style={styles.timeDoneText}>Done</Text>
                             </Pressable>
                           </View>
-                        )}
-                      </View>
+                          <View style={styles.presetRow}>
+                            {QUICK_TIMES.map((t) => {
+                              const active = t === item.time;
+                              return (
+                                <Pressable
+                                  key={t}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected: active }}
+                                  onPress={() => setPlannedTime(weekStart, entry.id, t)}
+                                  style={[
+                                    styles.presetChip,
+                                    {
+                                      backgroundColor: active ? Brand.green900 : theme.card,
+                                      borderColor: active ? Brand.green900 : theme.border,
+                                    },
+                                  ]}>
+                                  <Text
+                                    style={[
+                                      styles.presetText,
+                                      { color: active ? '#FFFFFF' : theme.textSecondary },
+                                    ]}>
+                                    {shortTimeLabel(t)}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      )}
 
                       <Pressable
                         disabled={!onSelectMeal}
@@ -527,37 +845,45 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
                             {mealTotalMinutes(entry.meal) > 0
                               ? `~${mealTotalMinutes(entry.meal)}m · `
                               : ''}
-                            {entry.meal.ingredients.length} ingredients
+                            {entry.meal.ingredients.length > 0
+                              ? `${entry.meal.ingredients.length} ingredients`
+                              : 'Quick meal'}
                           </Text>
                         </View>
                       </Pressable>
 
                       {!entry.cookedAt && (
                         <View style={[styles.servRow, { borderTopColor: theme.border }]}>
-                          <Text style={[styles.mealMeta, { color: theme.textSecondary }]}>
+                          <Text style={[styles.servLabel, { color: theme.textSecondary }]}>
                             Servings
                           </Text>
-                          <View style={styles.servControls}>
+                          <View style={styles.stepper}>
                             <Pressable
                               accessibilityRole="button"
                               accessibilityLabel="Fewer servings"
-                              style={styles.stepBtn}
+                              style={[
+                                styles.stepBtn,
+                                { backgroundColor: theme.backgroundElement },
+                              ]}
                               onPress={() =>
                                 setPlannedServings(weekStart, entry.id, entry.servings - 1)
                               }>
-                              <Ionicons name="remove" size={13} color={Brand.green700} />
+                              <Ionicons name="remove" size={14} color={theme.text} />
                             </Pressable>
-                            <Text style={[styles.servVal, { color: theme.text }]}>
+                            <Text style={[styles.servCount, { color: theme.text }]}>
                               {entry.servings}
                             </Text>
                             <Pressable
                               accessibilityRole="button"
                               accessibilityLabel="More servings"
-                              style={styles.stepBtn}
+                              style={[
+                                styles.stepBtn,
+                                { backgroundColor: theme.backgroundElement },
+                              ]}
                               onPress={() =>
                                 setPlannedServings(weekStart, entry.id, entry.servings + 1)
                               }>
-                              <Ionicons name="add" size={13} color={Brand.green700} />
+                              <Ionicons name="add" size={14} color={theme.text} />
                             </Pressable>
                           </View>
                         </View>
@@ -567,31 +893,26 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Add ${meta.label} on ${DAY_LABELS[selectedDay]}`}
-                      onPress={() =>
-                        setPickingSlot(
-                          isPicking ? null : { day: selectedDay, slot: meta.slot },
-                        )
-                      }
-                      style={({ pressed }) => [
+                      onPress={() => openPicker(selectedDay, meta.slot)}
+                      style={[
                         styles.emptySlot,
                         {
-                          backgroundColor: isPicking ? Brand.green100 : theme.card,
                           borderColor: isPicking ? Brand.green500 : theme.border,
+                          backgroundColor: isPicking ? Brand.green100 : theme.card,
                         },
-                        pressed && { opacity: 0.78 },
                       ]}>
                       <View style={[styles.emptySlotIcon, { backgroundColor: meta.tint }]}>
                         <Ionicons name={meta.icon} size={16} color={meta.accent} />
                       </View>
                       <View style={styles.emptySlotText}>
-                        <Text style={[styles.emptySlotLabel, { color: theme.text }]}>
+                        <Text style={[styles.emptySlotTitle, { color: theme.text }]}>
                           {meta.label}
                         </Text>
-                        <Text style={[styles.emptySlotHint, { color: theme.textSecondary }]}>
-                          {meta.time} · Tap to schedule a meal
+                        <Text style={[styles.emptySlotTime, { color: theme.textSecondary }]}>
+                          {formatTime12h(item.time)} · Tap to plan
                         </Text>
                       </View>
-                      <Ionicons name="add-circle-outline" size={20} color={Brand.green700} />
+                      <Ionicons name="add-circle-outline" size={22} color={Brand.green700} />
                     </Pressable>
                   )}
                 </View>
@@ -600,13 +921,13 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
           })}
         </View>
       ) : (
-        /* Week Calendar Grid View: Mon–Sun columns × 4 meal timeslot rows */
-        <Card style={styles.gridCard}>
+        /* Week Calendar Grid View: 7 days × meal timeslots (supports multiple snacks per day) */
+        <Card style={styles.weekGridCard}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             <View style={styles.gridTable}>
-              {/* Header row: blank corner + Mon..Sun */}
-              <View style={styles.gridRow}>
-                <View style={styles.gridSlotCol} />
+              {/* Header row */}
+              <View style={styles.gridHeaderRow}>
+                <View style={styles.gridTimeCol} />
                 {DAY_LABELS.map((label, day) => {
                   const iso = dayDate(weekStart, day);
                   const isToday = isThisWeek && day === todayIdx;
@@ -619,13 +940,13 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
                         setViewMode('day');
                       }}
                       style={[
-                        styles.gridDayHead,
+                        styles.gridDayHeader,
                         isToday && { backgroundColor: Brand.green100, borderRadius: Radius.sm },
                       ]}>
                       <Text
                         style={[
-                          styles.gridDayLabel,
-                          { color: isToday ? Brand.green900 : theme.textSecondary },
+                          styles.gridDayName,
+                          { color: isToday ? Brand.green700 : theme.textSecondary },
                         ]}>
                         {label}
                       </Text>
@@ -642,61 +963,71 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
               </View>
 
               {/* Timeslot rows */}
-              {TIMELINE_SLOTS.map((meta) => (
+              {SLOT_META_LIST.map((meta) => (
                 <View
                   key={meta.slot}
-                  style={[
-                    styles.gridRow,
-                    { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
-                  ]}>
-                  <View style={styles.gridSlotCol}>
-                    <View style={[styles.gridSlotBadge, { backgroundColor: meta.tint }]}>
-                      <Ionicons name={meta.icon} size={13} color={meta.accent} />
-                    </View>
-                    <Text style={[styles.gridSlotLabel, { color: theme.text }]}>
-                      {meta.label}
+                  style={[styles.gridRow, { borderTopColor: theme.border }]}>
+                  <View style={styles.gridTimeCol}>
+                    <Ionicons name={meta.icon} size={14} color={meta.accent} />
+                    <Text style={[styles.gridSlotName, { color: theme.text }]}>
+                      {meta.slot === 'snack' ? 'Snacks' : meta.label}
                     </Text>
                     <Text style={[styles.gridSlotTime, { color: theme.textSecondary }]}>
-                      {meta.shortTime}
+                      {shortTimeLabel(meta.defaultTime)}
                     </Text>
                   </View>
-
                   {DAY_LABELS.map((label, day) => {
-                    const entry = entryFor(day, meta.slot);
+                    const slotEntries = entriesForSlot(day, meta.slot);
                     return (
-                      <Pressable
+                      <View
                         key={`${meta.slot}-${label}`}
-                        accessibilityRole="button"
-                        onPress={() => {
-                          if (entry) {
-                            setSelectedDay(day);
-                            setViewMode('day');
-                          } else {
-                            setPickingSlot({ day, slot: meta.slot });
-                          }
-                        }}
                         style={[
                           styles.gridCell,
                           {
-                            backgroundColor: entry ? meta.tint : theme.background,
-                            borderColor: entry ? meta.accent + '44' : theme.border,
+                            borderColor: theme.border,
+                            backgroundColor:
+                              slotEntries.length > 0 ? meta.tint : theme.backgroundElement,
                           },
                         ]}>
-                        {entry ? (
-                          <>
-                            <Text
-                              style={[styles.gridCellName, { color: meta.accent }]}
-                              numberOfLines={2}>
-                              {entry.meal.name}
-                            </Text>
-                            {entry.cookedAt && (
-                              <Ionicons name="checkmark-circle" size={12} color={Brand.green700} />
-                            )}
-                          </>
-                        ) : (
-                          <Ionicons name="add" size={16} color={theme.textSecondary} />
+                        {slotEntries.map((entry) => (
+                          <View key={entry.id} style={styles.gridEntryRow}>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => {
+                                setSelectedDay(day);
+                                setViewMode('day');
+                              }}
+                              style={styles.gridEntryBtn}>
+                              <Text
+                                style={[styles.gridCellTime, { color: meta.accent }]}
+                                numberOfLines={1}>
+                                {shortTimeLabel(entryTime(entry))}
+                              </Text>
+                              <Text
+                                style={[styles.gridCellMeal, { color: meta.accent }]}
+                                numberOfLines={2}>
+                                {entry.meal.name}
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Delete ${entry.meal.name}`}
+                              hitSlop={4}
+                              onPress={() => removePlannedMeal(weekStart, entry.id)}>
+                              <Ionicons name="close-circle" size={14} color={meta.accent} />
+                            </Pressable>
+                          </View>
+                        ))}
+                        {(slotEntries.length === 0 || meta.slot === 'snack') && (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Add ${meta.label} on ${label}`}
+                            onPress={() => openPicker(day, meta.slot)}
+                            style={styles.gridAddBtn}>
+                            <Ionicons name="add" size={15} color={theme.textSecondary} />
+                          </Pressable>
                         )}
-                      </Pressable>
+                      </View>
                     );
                   })}
                 </View>
@@ -706,17 +1037,22 @@ export function WeeklyPlanner({ onSelectMeal }: WeeklyPlannerProps) {
         </Card>
       )}
 
-      {/* Generate shopping list CTA */}
-      <Button
-        title={
-          uncookedCount > 0
-            ? `Generate shopping list (${uncookedCount} meal${uncookedCount === 1 ? '' : 's'})`
-            : 'Generate shopping list'
-        }
-        icon="cart-outline"
-        onPress={genList}
-        disabled={uncookedCount === 0}
-      />
+      {/* Shopping list generation CTA */}
+      <Card style={styles.ctaCard}>
+        <Button
+          title={
+            uncookedCount > 0
+              ? `Generate shopping list (${uncookedCount} meal${uncookedCount === 1 ? '' : 's'})`
+              : 'Generate shopping list'
+          }
+          icon="cart-outline"
+          onPress={genList}
+          disabled={uncookedCount === 0}
+        />
+        <Text style={[styles.ctaNote, { color: theme.textSecondary }]}>
+          Combines ingredients across the week and subtracts what&apos;s in your fridge.
+        </Text>
+      </Card>
     </View>
   );
 }
@@ -727,7 +1063,7 @@ const styles = StyleSheet.create({
   },
   calendarHeaderCard: {
     gap: Spacing.three,
-    padding: Spacing.three,
+    paddingVertical: Spacing.three,
   },
   weekTopRow: {
     flexDirection: 'row',
@@ -742,9 +1078,9 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   iconBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 32,
+    height: 32,
+    borderRadius: Radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -756,7 +1092,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   weekSubtitle: {
-    fontSize: 12,
+    fontSize: 11.5,
+    fontWeight: '500',
   },
   headerRight: {
     flexDirection: 'row',
@@ -772,17 +1109,18 @@ const styles = StyleSheet.create({
   todayChipText: {
     fontSize: 12,
     fontWeight: '700',
-    color: Brand.green700,
+    color: Brand.green900,
   },
   viewSwitch: {
     flexDirection: 'row',
-    borderRadius: Radius.pill,
+    borderRadius: Radius.sm,
     padding: 2,
+    gap: 2,
   },
   viewSwitchBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radius.pill,
+    paddingVertical: 5,
+    borderRadius: Radius.sm - 2,
   },
   viewSwitchText: {
     fontSize: 12,
@@ -798,16 +1136,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 2,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     gap: 3,
   },
   dayCellName: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '600',
+    textTransform: 'uppercase',
   },
   dayCellNum: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   slotPips: {
     flexDirection: 'row',
@@ -815,22 +1154,23 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   slotPip: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
+    width: 4.5,
+    height: 4.5,
+    borderRadius: 2.25,
   },
   noticeCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: Spacing.two,
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two + 2,
   },
   noticeText: {
+    fontSize: 13,
     flex: 1,
-    fontSize: 13.5,
-    fontWeight: '500',
   },
   pickerCard: {
-    gap: Spacing.two,
+    gap: Spacing.two + 2,
     borderWidth: 1.5,
   },
   pickerHeader: {
@@ -842,36 +1182,69 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
-  pickerSearch: {
+  pickerSlotRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  pickerSlotChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
     borderWidth: 1,
+  },
+  pickerSlotText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  pickerTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pickerTimeLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  pickerSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  pickerSearch: {
+    flex: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: Radius.sm,
-    paddingHorizontal: Spacing.two + 4,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     fontSize: 14,
   },
   pickerList: {
-    gap: 2,
+    gap: 0,
   },
   pickerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two,
+    gap: Spacing.two + 2,
     paddingVertical: Spacing.two,
   },
   pickerThumb: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderRadius: Radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pickerRowText: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   pickerRowName: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   pickerRowMeta: {
     fontSize: 12,
@@ -879,35 +1252,47 @@ const styles = StyleSheet.create({
   pickerEmpty: {
     fontSize: 13,
     paddingVertical: Spacing.two,
-    textAlign: 'center',
   },
   timelineWrap: {
-    gap: Spacing.two,
+    gap: 0,
   },
   selectedDayHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 2,
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+    marginBottom: Spacing.two + 2,
+  },
+  selectedDayLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
   },
   selectedDayTitle: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
+  },
+  dayHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
   },
   timelineRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    gap: Spacing.two,
+    gap: Spacing.two + 2,
   },
   timeRail: {
-    width: 54,
+    width: 60,
     alignItems: 'center',
-    paddingTop: 10,
+    paddingTop: 12,
   },
   timeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    marginBottom: 5,
+    fontSize: 11,
+    fontWeight: '600',
+    marginBottom: 6,
+    textAlign: 'center',
   },
   railDot: {
     width: 9,
@@ -918,15 +1303,15 @@ const styles = StyleSheet.create({
     width: 1.5,
     flex: 1,
     marginTop: 4,
-    minHeight: 24,
+    minHeight: 16,
   },
   slotCardWrap: {
     flex: 1,
-    paddingBottom: Spacing.one,
+    paddingBottom: Spacing.two + 4,
   },
   slotCard: {
-    padding: Spacing.three,
-    gap: Spacing.two,
+    gap: Spacing.two + 2,
+    paddingVertical: Spacing.two + 4,
   },
   slotCardTop: {
     flexDirection: 'row',
@@ -938,16 +1323,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: Radius.pill,
   },
   slotPillText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
   },
   entryActions: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
   miniBtn: {
@@ -958,15 +1344,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  timeEditorBox: {
+    borderRadius: Radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: Spacing.two,
+    gap: Spacing.two,
+  },
+  timeStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    flexWrap: 'wrap',
+  },
+  timeStepBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: Radius.sm,
+  },
+  timeStepBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  timeValueText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    minWidth: 68,
+    textAlign: 'center',
+  },
+  timeDoneBtn: {
+    marginLeft: 'auto',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.sm,
+    backgroundColor: Brand.green100,
+  },
+  timeDoneText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Brand.green900,
+  },
+  presetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  presetChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  presetText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
   mealBody: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two + 2,
+    gap: Spacing.three,
   },
   mealThumb: {
-    width: 48,
-    height: 48,
-    borderRadius: Radius.sm,
+    width: 52,
+    height: 52,
+    borderRadius: Radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -988,30 +1428,34 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  servControls: {
+  servLabel: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: Spacing.two,
   },
   stepBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: Brand.green100,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  servVal: {
-    fontSize: 13.5,
-    fontWeight: '700',
+  servCount: {
     minWidth: 18,
     textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '700',
   },
   emptySlot: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two + 2,
-    padding: Spacing.three,
+    paddingVertical: 11,
+    paddingHorizontal: Spacing.three,
     borderRadius: Radius.md,
     borderWidth: 1,
     borderStyle: 'dashed',
@@ -1027,72 +1471,99 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 1,
   },
-  emptySlotLabel: {
+  emptySlotTitle: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
-  emptySlotHint: {
+  emptySlotTime: {
     fontSize: 12,
   },
-  gridCard: {
-    padding: Spacing.two,
+  weekGridCard: {
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.three,
   },
   gridTable: {
-    gap: 4,
+    minWidth: 660,
+    gap: 0,
+  },
+  gridHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: Spacing.two,
+    gap: 6,
+  },
+  gridTimeCol: {
+    width: 74,
+    gap: 2,
+    paddingRight: 4,
+  },
+  gridDayHeader: {
+    width: 80,
+    alignItems: 'center',
+    paddingVertical: 5,
+    gap: 1,
+  },
+  gridDayName: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+  },
+  gridDayNum: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   gridRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    paddingVertical: 6,
+    paddingVertical: Spacing.two,
+    borderTopWidth: StyleSheet.hairlineWidth,
     gap: 6,
   },
-  gridSlotCol: {
-    width: 68,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  gridSlotBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gridSlotLabel: {
-    fontSize: 11,
+  gridSlotName: {
+    fontSize: 12,
     fontWeight: '700',
   },
   gridSlotTime: {
-    fontSize: 10,
-  },
-  gridDayHead: {
-    width: 78,
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  gridDayLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  gridDayNum: {
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 10.5,
   },
   gridCell: {
-    width: 78,
-    minHeight: 58,
+    width: 80,
+    minHeight: 56,
     borderRadius: Radius.sm,
-    borderWidth: 1,
-    padding: 6,
-    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 5,
+    gap: 4,
     justifyContent: 'center',
-    gap: 3,
   },
-  gridCellName: {
+  gridEntryRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  gridEntryBtn: {
+    flex: 1,
+    gap: 1,
+  },
+  gridCellTime: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    opacity: 0.8,
+  },
+  gridCellMeal: {
     fontSize: 11,
     fontWeight: '700',
+    lineHeight: 13.5,
+  },
+  gridAddBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 2,
+  },
+  ctaCard: {
+    gap: Spacing.two,
+  },
+  ctaNote: {
+    fontSize: 12,
     textAlign: 'center',
-    lineHeight: 14,
   },
 });

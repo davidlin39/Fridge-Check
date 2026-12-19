@@ -44,7 +44,6 @@ const inv = (over: Partial<InventoryItem> = {}): InventoryItem => ({
   name: 'Eggs',
   category: 'dairy',
   quantity: 6,
-  unit: 'count',
   lowAt: 1,
   location: 'fridge',
   staple: false,
@@ -52,12 +51,11 @@ const inv = (over: Partial<InventoryItem> = {}): InventoryItem => ({
   ...over,
 });
 
-const purchase = (name: string, qty: number, unit: InventoryItem['unit'], at: string, batchId = 'b'): Purchase => ({
+const purchase = (name: string, qty: number, _unit: string, at: string, batchId = 'b'): Purchase => ({
   id: genId(),
   name,
   category: 'dairy',
   quantity: qty,
-  unit,
   batchId,
   purchasedAt: at,
 });
@@ -68,7 +66,6 @@ const ev = (over: Partial<InventoryEvent> = {}): InventoryEvent => ({
   name: 'Eggs',
   kind: 'consumed',
   quantity: 2,
-  unit: 'count',
   sourceId: genId(),
   at: daysAgo(5),
   ...over,
@@ -101,9 +98,9 @@ describe('consumptionRate', () => {
 
   it('estimates a steady daily rate', () => {
     const events = [
-      ev({ at: daysAgo(10), quantity: 2, unit: 'count' }),
-      ev({ at: daysAgo(6), quantity: 4, unit: 'count' }), // 4 over 4d = 1/d
-      ev({ at: daysAgo(2), quantity: 4, unit: 'count' }), // 1/d
+      ev({ at: daysAgo(10), quantity: 2 }),
+      ev({ at: daysAgo(6), quantity: 4 }), // 4 over 4d = 1/d
+      ev({ at: daysAgo(2), quantity: 4 }), // 1/d
     ];
     const r = consumptionRate(events, 'egg', NOW);
     expect(r).not.toBeNull();
@@ -125,8 +122,8 @@ describe('consumptionRate', () => {
 
   it('converts units into base before rating', () => {
     const events = [
-      ev({ key: 'milk', name: 'Milk', at: daysAgo(8), quantity: 1, unit: 'l' }),
-      ev({ key: 'milk', name: 'Milk', at: daysAgo(4), quantity: 2000, unit: 'ml' }), // 2l/4d
+      ev({ key: 'milk', name: 'Milk', at: daysAgo(8), quantity: 1 }),
+      ev({ key: 'milk', name: 'Milk', at: daysAgo(4), quantity: 2000 }), // 2l/4d
     ];
     const r = consumptionRate(events, 'milk', NOW)!;
     expect(r.dailyRateBase).toBeCloseTo(500, 0); // 500 ml/day
@@ -165,7 +162,7 @@ describe('deriveEvents', () => {
           mealName: 'Omelette',
           servings: 2,
           ingredients: [
-            { name: 'Eggs', category: 'dairy', quantity: 3, unit: 'count' },
+            { name: 'Eggs', category: 'dairy', quantity: 3 },
           ],
           cookedAt: daysAgo(1),
         },
@@ -176,7 +173,7 @@ describe('deriveEvents', () => {
           createdAt: daysAgo(2),
           source: 'camera',
           detections: [
-            { name: 'Eggs', category: 'dairy', confidence: 0.9, quantity: 6, unit: 'count' },
+            { name: 'Eggs', category: 'dairy', confidence: 0.9, quantity: 6 },
           ],
         },
       ],
@@ -202,7 +199,7 @@ describe('deriveEvents', () => {
           batchId: 'cb',
           mealName: 'Omelette',
           servings: 1,
-          ingredients: [{ name: 'Eggs', category: 'dairy', quantity: 3, unit: 'count' }],
+          ingredients: [{ name: 'Eggs', category: 'dairy', quantity: 3 }],
           cookedAt: daysAgo(1),
         },
       ],
@@ -299,7 +296,6 @@ describe('predictIngredients', () => {
         name: 'Eggs',
         category: 'dairy',
         quantity: 2,
-        unit: 'count',
         checked: false,
         source: 'manual',
         addedAt: daysAgo(1),
@@ -318,18 +314,17 @@ describe('predictIngredients', () => {
     expect(egg.suggestedQty).toBeLessThanOrEqual(3);
   });
 
-  it('handles unknown quantities (mixed incompatible units)', () => {
+  it('sums quantities across multiple inventory rows for the same ingredient', () => {
     const out = predictIngredients({
       ...baseArgs(),
       inventory: [
-        inv({ quantity: 500, unit: 'g' }),
-        inv({ name: 'Eggs', quantity: 1, unit: 'pack', location: 'pantry' }),
+        inv({ quantity: 5 }),
+        inv({ name: 'Eggs', quantity: 3, location: 'pantry' }),
       ],
       events: [ev({ at: daysAgo(8), quantity: 4 }), ev({ at: daysAgo(4), quantity: 4 })],
     });
     const egg = out.find((p) => p.key === 'egg')!;
-    expect(egg.currentQty).toBeNull(); // g + pack can't total
-    expect(egg.daysRemaining).toBeNull();
+    expect(egg.currentQty).toBe(8);
   });
 
   it('replenishment prediction works with purchases only (no consumption)', () => {
@@ -357,7 +352,7 @@ describe('upcoming meal shortages', () => {
       id: 'm1',
       name: 'Egg Bake',
       servings: 1,
-      ingredients: [{ name: 'Eggs', category: 'dairy' as const, quantity: eggsNeeded, unit: 'count' as const }],
+      ingredients: [{ name: 'Eggs', category: 'dairy' as const, quantity: eggsNeeded }],
     };
     let plan = createPlan('2025-06-16', genId); // Monday of NOW's week
     return upsertEntry(plan, { day, slot: 'dinner', meal, servings: 1 }, genId);
@@ -372,7 +367,6 @@ describe('upcoming meal shortages', () => {
         { date: '2025-06-19', base: 4, mealName: 'Egg Bake' },
       ],
       '2025-06-16',
-      'count',
     );
     expect(shortage).not.toBeNull();
     expect(shortage!.at).toBe('2025-06-19');
@@ -388,7 +382,6 @@ describe('upcoming meal shortages', () => {
       1,
       [{ date: '2025-06-18', base: 4, mealName: 'Egg Bake' }],
       '2025-06-16',
-      'count',
     );
     // draw = max(4, 2) = 4 → balance 0 → no shortage
     expect(shortage).toBeNull();
@@ -431,7 +424,6 @@ describe('runningLowSoon', () => {
     key: 'egg',
     name: 'Eggs',
     category: 'dairy' as const,
-    unit: 'count' as const,
     currentQty: 3,
     dailyRate: 1,
     daysRemaining: 3,
@@ -501,7 +493,6 @@ describe('plannedNotifications', () => {
       key: 'egg',
       name: 'Eggs',
       category: 'dairy' as const,
-      unit: 'count' as const,
       currentQty: 3,
       dailyRate: 1,
       daysRemaining: 3,
@@ -572,7 +563,6 @@ describe('snapshots & accuracy', () => {
     predictedAt: daysAgo(5),
     predictedDepletionAt: inDays(2),
     dailyRate: 1,
-    unit: 'count',
     ...over,
   });
 
@@ -679,7 +669,6 @@ describe('boundaries', () => {
       null,
       [{ date: '2025-06-22', base: 1, mealName: 'Late Meal' }],
       '2025-06-16',
-      'count',
     );
     expect(shortage!.at).toBe('2025-06-22');
   });

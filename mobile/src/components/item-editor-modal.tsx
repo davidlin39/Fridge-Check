@@ -14,11 +14,10 @@ import {
 } from 'react-native';
 
 import { Button } from '@/components/ui/button';
-import { UnitSelect } from '@/components/ui/unit-select';
 import { inferItemDefaults, type ItemSuggestion } from '@/domain/autofill';
 import { CATEGORY_META, CATEGORY_ORDER, defaultLocationFor } from '@/domain/categories';
 import type { InventoryDraft } from '@/domain/inventory';
-import type { Category, InventoryItem, StorageLocation, Unit } from '@/domain/types';
+import type { Category, InventoryItem, StorageLocation } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -32,7 +31,7 @@ export interface ItemEditorModalProps {
   visible: boolean;
   /** When set, edits that item; when undefined, creates a new one. */
   item?: InventoryItem;
-  /** Known-item catalog used to auto-infer category and unit when adding a new item. */
+  /** Known-item catalog used to auto-infer category when adding a new item. */
   catalog?: ItemSuggestion[];
   onClose: () => void;
   onSubmit: (draft: InventoryDraft) => void;
@@ -66,11 +65,9 @@ function EditorForm({ item, catalog, onClose, onSubmit }: Omit<ItemEditorModalPr
   const [category, setCategory] = useState<Category>(item?.category ?? 'produce');
   const [location, setLocation] = useState<StorageLocation>(item?.location ?? 'fridge');
   const [quantity, setQuantity] = useState(item?.quantity ?? 1);
-  const [unit, setUnit] = useState<Unit>(item?.unit ?? 'count');
   const [picked, setPicked] = useState({
     category: Boolean(item),
     location: Boolean(item),
-    unit: Boolean(item),
     qty: Boolean(item),
   });
   const [staple, setStaple] = useState(item?.staple ?? false);
@@ -90,11 +87,9 @@ function EditorForm({ item, catalog, onClose, onSubmit }: Omit<ItemEditorModalPr
     : inferred
       ? defaultLocationFor(inferred.category)
       : location;
-  const effUnit = picked.unit ? unit : inferred?.unit ?? unit;
   const effQuantity = picked.qty ? quantity : inferred?.quantity ?? quantity;
 
   const autoCategory = !item && !picked.category && inferred !== null;
-  const autoUnit = !item && !picked.unit && inferred !== null;
 
   const valid = name.trim().length > 0;
 
@@ -105,7 +100,6 @@ function EditorForm({ item, catalog, onClose, onSubmit }: Omit<ItemEditorModalPr
       category: effCategory,
       location: effLocation,
       quantity: effQuantity,
-      unit: effUnit,
       lowAt: item?.lowAt ?? 1,
       staple,
       expiresAt:
@@ -201,16 +195,6 @@ function EditorForm({ item, catalog, onClose, onSubmit }: Omit<ItemEditorModalPr
                 <Ionicons name="add" size={20} color={Brand.green900} />
               </Pressable>
             </View>
-
-            <Text style={[styles.label, { color: theme.textSecondary }]}>Unit</Text>
-            <UnitSelect
-              value={effUnit}
-              inferred={autoUnit}
-              onChange={(u) => {
-                setUnit(u);
-                setPicked((p) => ({ ...p, unit: true }));
-              }}
-            />
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>Expires in</Text>
             <View style={styles.chips}>

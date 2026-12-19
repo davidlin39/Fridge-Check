@@ -6,14 +6,12 @@
  * here so both the live API path and tests share one implementation.
  */
 
-import { UNITS } from '@/domain/categories';
 import type {
   Category,
   DetectedItem,
   Meal,
   MealIngredient,
   StorageLocation,
-  Unit,
 } from '@/domain/types';
 
 /** Response shape of POST /api/scan/fridge. */
@@ -21,7 +19,6 @@ export interface BackendDetection {
   name: string;
   category: string;
   quantity: number | null;
-  unit: string | null;
   confidence: number;
   location: string;
   requires_confirmation: boolean;
@@ -36,7 +33,6 @@ export interface BackendRecipe {
   ingredients: {
     name: string;
     quantity: number | null;
-    unit: string | null;
     inferred: boolean;
   }[];
   instructions: string[];
@@ -63,14 +59,8 @@ const BACKEND_LOCATION: Record<string, StorageLocation> = {
   pantry: 'pantry',
 };
 
-const APP_UNITS = new Set<string>(UNITS);
-
 export function mapCategory(raw: string): Category {
   return BACKEND_CATEGORY[raw] ?? 'other';
-}
-
-export function mapUnit(raw: string | null): Unit {
-  return raw && APP_UNITS.has(raw) ? (raw as Unit) : 'count';
 }
 
 export function mapBackendDetection(raw: BackendDetection): DetectedItem | null {
@@ -81,7 +71,6 @@ export function mapBackendDetection(raw: BackendDetection): DetectedItem | null 
     category: mapCategory(raw.category),
     confidence: Math.min(1, Math.max(0, raw.confidence ?? 0.5)),
     quantity: raw.quantity,
-    unit: mapUnit(raw.unit),
     location: BACKEND_LOCATION[raw.location],
     requiresConfirmation: raw.requires_confirmation || raw.quantity === null,
   };
@@ -124,7 +113,6 @@ export function mapBackendRecipe(raw: BackendRecipe): ScannedRecipe {
       name: i.name.trim(),
       category: 'other' as Category,
       quantity: i.quantity ?? 1,
-      unit: mapUnit(i.unit),
     }));
 
   return {

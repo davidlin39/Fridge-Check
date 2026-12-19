@@ -17,7 +17,6 @@ import {
 import { normalizeIngredient, restockRecommendations } from '@/domain/personalization';
 import { runningLowSoon } from '@/domain/predictions';
 import { suggestMeals } from '@/domain/meals';
-import { UNIT_LABELS } from '@/domain/categories';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
@@ -113,7 +112,6 @@ export default function HomeScreen() {
       name: r.name,
       category: r.category,
       quantity: r.quantity,
-      unit: r.unit,
       source: 'restock',
       reason: r.explanation,
     });
@@ -305,7 +303,7 @@ export default function HomeScreen() {
               <View style={styles.rowText}>
                 <Text style={[styles.rowName, { color: theme.text }]}>{p.name}</Text>
                 <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
-                  {p.currentQty !== null ? `~${p.currentQty} ${UNIT_LABELS[p.unit]} left` : 'Stock unknown'}
+                  {p.currentQty !== null ? `~${p.currentQty} left` : 'Stock unknown'}
                   {p.daysRemaining !== null
                     ? ` · ~${Math.max(1, Math.ceil(p.daysRemaining))}d`
                     : ''}
@@ -328,7 +326,6 @@ export default function HomeScreen() {
                     name: p.name,
                     category: p.category,
                     quantity: Math.max(1, p.suggestedQty),
-                    unit: p.unit,
                     source: 'restock',
                     reason: p.explanation,
                   })
@@ -360,7 +357,7 @@ export default function HomeScreen() {
               <View style={styles.rowText}>
                 <Text style={[styles.rowName, { color: theme.text }]}>{item.name}</Text>
                 <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
-                  {item.quantity} {UNIT_LABELS[item.unit]} · {item.location}
+                  {item.quantity} · {item.location}
                 </Text>
               </View>
               <Badge label={expiryLabel(daysLeft)} tone={expiryTone(daysLeft)} />
@@ -397,7 +394,6 @@ export default function HomeScreen() {
                         name: s.name,
                         category: s.category,
                         quantity: s.quantity,
-                        unit: s.unit,
                         source: 'restock',
                         reason: s.reason === 'out' ? 'Out of stock' : 'Running low',
                       })
@@ -454,7 +450,7 @@ export default function HomeScreen() {
                 <Text style={[styles.rowName, { color: theme.text }]}>{it.name}</Text>
               </View>
               <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
-                {it.quantity} {UNIT_LABELS[it.unit]}
+                {it.quantity}
               </Text>
             </View>
           ))

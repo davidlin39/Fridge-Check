@@ -41,7 +41,6 @@ class Detection(BaseModel):
     category: GroceryCategory = GroceryCategory.other
     # Null means the quantity could not be estimated — never invented.
     quantity: float | None = None
-    unit: str | None = None
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     location: StorageLocation = StorageLocation.unknown
     # True when the user should eyeball the quantity before saving.
@@ -55,7 +54,6 @@ class FridgeScanResponse(BaseModel):
 class RecipeIngredient(BaseModel):
     name: str
     quantity: float | None = None
-    unit: str | None = None
     # True when the value was inferred (typical amount), not printed.
     inferred: bool = False
 
@@ -90,7 +88,6 @@ class MealGenerateRequest(BaseModel):
 class GeneratedIngredient(BaseModel):
     name: str
     quantity: float | None = None
-    unit: str | None = None
     category: GroceryCategory = GroceryCategory.other
     # Optional/finishing ingredients (garnish, "to taste") — never required
     # for the dish to work and never pushed to the list unchecked.

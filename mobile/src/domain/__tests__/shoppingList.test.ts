@@ -22,7 +22,6 @@ const draft = (over: Partial<ListDraft> = {}): ListDraft => ({
   name: 'Eggs',
   category: 'dairy',
   quantity: 1,
-  unit: 'dozen',
   source: 'manual',
   ...over,
 });
@@ -32,7 +31,6 @@ const item = (over: Partial<ShoppingListItem> = {}): ShoppingListItem => ({
   name: 'Eggs',
   category: 'dairy',
   quantity: 1,
-  unit: 'dozen',
   checked: false,
   source: 'manual',
   addedAt: '2026-01-01T00:00:00.000Z',
@@ -139,11 +137,10 @@ describe('ingredientKeysOnList', () => {
 
 describe('toDraft', () => {
   it('builds a draft with the given source', () => {
-    expect(toDraft('Tortillas', 'bakery', 1, 'pack', 'meal')).toEqual({
+    expect(toDraft('Tortillas', 'bakery', 1, 'meal')).toEqual({
       name: 'Tortillas',
       category: 'bakery',
       quantity: 1,
-      unit: 'pack',
       source: 'meal',
     });
   });
