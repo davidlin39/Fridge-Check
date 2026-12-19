@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   requestCurrentLocation,
+  requestWebCurrentLocation,
   searchNearbyGroceryStores,
   type LocationAdapter,
   type StoreSearchAdapter,
+  type WebGeolocationLike,
 } from '@/services/stores';
 
 vi.mock('react-native', () => ({
@@ -83,6 +85,67 @@ describe('requestCurrentLocation', () => {
 
     const res = await requestCurrentLocation(adapter);
     expect(res).toEqual({ status: 'ok', coords: ORIGIN });
+  });
+});
+
+describe('requestWebCurrentLocation', () => {
+  it('returns coordinates via a single browser geolocation call', async () => {
+    const getCurrentPosition = vi.fn<WebGeolocationLike['getCurrentPosition']>(
+      (success, _err, _opts) => {
+        success({ coords: ORIGIN });
+      },
+    );
+    const geo: WebGeolocationLike = { getCurrentPosition };
+
+    const res = await requestWebCurrentLocation(geo, { isSecureContext: true });
+    expect(res).toEqual({ status: 'ok', coords: ORIGIN });
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(getCurrentPosition.mock.calls[0][2]).toMatchObject({
+      enableHighAccuracy: false,
+      timeout: 12_000,
+      maximumAge: 60_000,
+    });
+  });
+
+  it('returns denied with macOS/browser guidance on PERMISSION_DENIED (code 1)', async () => {
+    const geo: WebGeolocationLike = {
+      getCurrentPosition: (_ok, err) => err?.({ code: 1 }),
+    };
+    const res = await requestWebCurrentLocation(geo, { isSecureContext: true });
+    expect(res.status).toBe('denied');
+    if (res.status === 'denied') {
+      expect(res.message).toMatch(/Location Services/i);
+    }
+  });
+
+  it('returns unavailable with macOS guidance on POSITION_UNAVAILABLE (code 2)', async () => {
+    const geo: WebGeolocationLike = {
+      getCurrentPosition: (_ok, err) => err?.({ code: 2 }),
+    };
+    const res = await requestWebCurrentLocation(geo, { isSecureContext: true });
+    expect(res.status).toBe('unavailable');
+    if (res.status === 'unavailable') {
+      expect(res.message).toMatch(/macOS/i);
+    }
+  });
+
+  it('returns unavailable on TIMEOUT (code 3)', async () => {
+    const geo: WebGeolocationLike = {
+      getCurrentPosition: (_ok, err) => err?.({ code: 3 }),
+    };
+    const res = await requestWebCurrentLocation(geo, { isSecureContext: true });
+    expect(res.status).toBe('unavailable');
+    if (res.status === 'unavailable') {
+      expect(res.message).toMatch(/timed out/i);
+    }
+  });
+
+  it('returns unavailable on non-HTTPS contexts and services-disabled if geolocation is missing', async () => {
+    const insecure = await requestWebCurrentLocation(null, { isSecureContext: false });
+    expect(insecure.status).toBe('unavailable');
+
+    const unsupported = await requestWebCurrentLocation(null, { isSecureContext: true });
+    expect(unsupported.status).toBe('services-disabled');
   });
 });
 

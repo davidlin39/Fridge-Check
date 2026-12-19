@@ -109,8 +109,14 @@ export default function NearbyStoresScreen() {
 
     setNearby([]);
     setStatusBanner({
-      tone: result.status === 'empty' ? 'info' : 'warn',
-      message: result.message,
+      tone:
+        result.status === 'empty' || result.status === 'provider-unavailable'
+          ? 'info'
+          : 'warn',
+      message:
+        result.status === 'provider-unavailable' && Platform.OS === 'web'
+          ? 'Location found! Built-in Apple MapKit search is iOS-only — open Maps near you or add a store manually below.'
+          : result.message,
       showOpenMaps: result.status === 'provider-unavailable' || result.status === 'empty',
     });
   };
@@ -296,7 +302,7 @@ export default function NearbyStoresScreen() {
 
           <View style={styles.actionRow}>
             <Button
-              title={locating ? 'Locating…' : 'Use current location'}
+              title={locating ? 'Locating…' : origin ? 'Refresh location' : 'Use current location'}
               icon="locate-outline"
               compact
               onPress={handleUseCurrentLocation}
@@ -311,6 +317,30 @@ export default function NearbyStoresScreen() {
               onPress={() => setManualOpen((o) => !o)}
             />
           </View>
+
+          {origin && (
+            <View
+              style={[
+                styles.locationActivePill,
+                { backgroundColor: Brand.green100, borderColor: Brand.green300 },
+              ]}>
+              <Ionicons name="checkmark-circle" size={15} color={Brand.green900} />
+              <Text style={styles.locationActiveText} numberOfLines={1}>
+                Location active ({origin.latitude.toFixed(4)}, {origin.longitude.toFixed(4)})
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear current location"
+                onPress={() => {
+                  setOrigin(null);
+                  setNearby([]);
+                  setStatusBanner(null);
+                }}
+                hitSlop={8}>
+                <Ionicons name="close-circle" size={16} color={Brand.green900} />
+              </Pressable>
+            </View>
+          )}
 
           <View style={styles.distanceWrap}>
             <Text style={[styles.distanceLabel, { color: theme.textSecondary }]}>
@@ -912,5 +942,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 18,
+  },
+  locationActivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 7,
+    borderRadius: Radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  locationActiveText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Brand.green900,
   },
 });
