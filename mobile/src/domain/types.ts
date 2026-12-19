@@ -239,3 +239,46 @@ export interface PredictionSnapshot {
   resolvedAt?: string;
   outcome?: 'depleted' | 'invalidated';
 }
+
+export type StoreProvider = 'apple-mapkit' | 'manual';
+
+export type StoreDistanceMiles = 1 | 3 | 5 | 10 | 25;
+
+export interface Coordinates {
+  latitude: number;
+  longitude: number;
+}
+
+/** Ephemeral nearby store search result (not persisted wholesale). */
+export interface DiscoveredStore {
+  id: string;
+  name: string;
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+  /** Straight-line distance in miles computed locally via Haversine, or null if unknown. */
+  distanceMiles: number | null;
+  provider: StoreProvider;
+  /** Optional provider identifier (e.g. Apple MapKit MKMapItem identifier). */
+  providerId?: string;
+}
+
+/**
+ * User's saved store reference and personal label.
+ * Persists only the user's explicit choices (never bulk provider catalogs or location history).
+ */
+export interface SavedStore {
+  id: string;
+  name: string;
+  /** Optional user-authored label, e.g. "Weekly run" or "Near work". */
+  label?: string;
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+  provider: StoreProvider;
+  providerId?: string;
+  favorite: boolean;
+  selected: boolean;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -70,6 +71,10 @@ export default function ListScreen() {
   const total = state.shoppingList.length;
   const checked = state.shoppingList.filter((it) => it.checked).length;
   const progress = total === 0 ? 0 : checked / total;
+  const selectedStore = useMemo(
+    () => (state.savedStores ?? []).find((s) => s.selected) ?? null,
+    [state.savedStores],
+  );
 
   const markPurchased = () => {
     clearPurchased();
@@ -81,12 +86,40 @@ export default function ListScreen() {
     <Screen
       header={
         <View style={styles.header}>
-          <Text style={[styles.title, { color: theme.text }]}>Shopping List</Text>
-          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-            {total === 0
-              ? 'Nothing to buy right now.'
-              : `${total - checked} to get · ${checked} in the cart`}
-          </Text>
+          <View style={styles.headerTopRow}>
+            <View style={styles.headerTitleWrap}>
+              <Text style={[styles.title, { color: theme.text }]}>Shopping List</Text>
+              <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+                {total === 0
+                  ? 'Nothing to buy right now.'
+                  : `${total - checked} to get · ${checked} in the cart`}
+              </Text>
+            </View>
+            <Button
+              title="Find Stores"
+              variant="soft"
+              icon="storefront-outline"
+              compact
+              onPress={() => router.push('/nearby-stores')}
+            />
+          </View>
+          {selectedStore && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Selected store ${selectedStore.name}`}
+              onPress={() => router.push('/nearby-stores')}
+              style={[
+                styles.storePill,
+                { backgroundColor: Brand.green100, borderColor: Brand.green500 },
+              ]}>
+              <Ionicons name="location-outline" size={14} color={Brand.green900} />
+              <Text style={styles.storePillText} numberOfLines={1}>
+                Shopping at {selectedStore.name}
+                {selectedStore.label ? ` (${selectedStore.label})` : ''}
+              </Text>
+              <Ionicons name="chevron-forward" size={14} color={Brand.green700} />
+            </Pressable>
+          )}
           {total > 0 && (
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
@@ -262,7 +295,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.two,
+    gap: 6,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  headerTitleWrap: {
+    flex: 1,
     gap: 2,
+  },
+  storePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  storePillText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Brand.green900,
+    maxWidth: 260,
   },
   title: {
     fontSize: 28,

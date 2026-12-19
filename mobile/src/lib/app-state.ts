@@ -14,6 +14,7 @@ import type {
   PredictionPrefs,
   PredictionSnapshot,
   Purchase,
+  SavedStore,
   ScanRecord,
   ShoppingListItem,
 } from '@/domain/types';
@@ -31,6 +32,7 @@ export interface AppState {
   inventoryEvents: InventoryEvent[];
   predictionPrefs: PredictionPrefs;
   predictionSnapshots: PredictionSnapshot[];
+  savedStores: SavedStore[];
 }
 
 export const emptyState = (): AppState => ({
@@ -53,6 +55,7 @@ export const emptyState = (): AppState => ({
     notificationsEnabled: false,
   },
   predictionSnapshots: [],
+  savedStores: [],
 });
 
 /** True when a snapshot has no user data worth migrating or caching. */
@@ -68,6 +71,7 @@ export function isEmptyState(state: Partial<AppState> | null | undefined): boole
     (state.mealPlans?.length ?? 0) === 0 &&
     (state.consumptions?.length ?? 0) === 0 &&
     (state.inventoryEvents?.length ?? 0) === 0 &&
-    (state.predictionSnapshots?.length ?? 0) === 0
+    (state.predictionSnapshots?.length ?? 0) === 0 &&
+    (state.savedStores?.length ?? 0) === 0
   );
 }

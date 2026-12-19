@@ -1,0 +1,263 @@
+/**
+ * Location and nearby grocery store discovery services.
+ *
+ * Cost & privacy guarantees:
+ * - Zero paid APIs, zero external billing accounts, zero scraping.
+ * - Foreground-only location via `expo-location`, requested ONLY when the user
+ *   explicitly taps "Current location" / "Find nearby stores".
+ * - Never requests background location or persists location history.
+ * - On iOS development/production builds, searches via the local Apple MapKit
+ *   native module (`MKLocalSearch`).
+ * - On Expo Go, Android, Web, or offline, degrades gracefully so users can
+ *   always search saved stores, add/select manual stores, or open their
+ *   installed Maps app.
+ */
+
+import * as Location from 'expo-location';
+import { Linking, Platform } from 'react-native';
+
+import {
+  buildDirectionsUrl,
+  buildMapsSearchUrl,
+  milesToMeters,
+  processDiscoveredStores,
+} from '@/domain/stores';
+import type { Coordinates, DiscoveredStore, StoreDistanceMiles } from '@/domain/types';
+import {
+  isAppleMapKitSearchAvailable,
+  searchAppleMapKitNearby,
+  type NativeMapKitStore,
+} from '../../modules/apple-mapkit-search';
+
+export type LocationOutcome =
+  | { status: 'ok'; coords: Coordinates }
+  | { status: 'denied'; message: string }
+  | { status: 'services-disabled'; message: string }
+  | { status: 'unavailable'; message: string };
+
+export interface LocationAdapter {
+  requestForegroundPermissionsAsync: () => Promise<{ status: string }>;
+  hasServicesEnabledAsync: () => Promise<boolean>;
+  getCurrentPositionAsync: () => Promise<{ coords: Coordinates }>;
+}
+
+const defaultLocationAdapter: LocationAdapter = {
+  requestForegroundPermissionsAsync: () => Location.requestForegroundPermissionsAsync(),
+  hasServicesEnabledAsync: () => Location.hasServicesEnabledAsync(),
+  getCurrentPositionAsync: () =>
+    Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+    }),
+};
+
+/**
+ * Explicitly requests foreground location permission and reads the current GPS fix once.
+ * Never requests background location and never persists location history.
+ */
+export async function requestCurrentLocation(
+  adapter: LocationAdapter = defaultLocationAdapter,
+): Promise<LocationOutcome> {
+  try {
+    const perm = await adapter.requestForegroundPermissionsAsync();
+    if (perm.status !== 'granted') {
+      return {
+        status: 'denied',
+        message:
+          'Location permission was denied. You can still search saved stores or add a store manually.',
+      };
+    }
+
+    const enabled = await adapter.hasServicesEnabledAsync();
+    if (!enabled) {
+      return {
+        status: 'services-disabled',
+        message:
+          'Location services (GPS) are turned off on this device. Enable GPS or add a store manually.',
+      };
+    }
+
+    const position = await adapter.getCurrentPositionAsync();
+    const { latitude, longitude } = position.coords;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return {
+        status: 'unavailable',
+        message: 'Could not read a valid GPS signal right now. Try again or enter a store manually.',
+      };
+    }
+
+    return { status: 'ok', coords: { latitude, longitude } };
+  } catch {
+    return {
+      status: 'unavailable',
+      message: 'Current location is unavailable on this device. You can add a store manually instead.',
+    };
+  }
+}
+
+export type StoreSearchOutcome =
+  | { status: 'ok'; stores: DiscoveredStore[] }
+  | { status: 'empty'; stores: []; message: string }
+  | { status: 'offline'; stores: []; message: string }
+  | { status: 'provider-unavailable'; stores: []; message: string }
+  | { status: 'error'; stores: []; message: string };
+
+export interface StoreSearchAdapter {
+  isOnline: () => boolean;
+  isNativeSearchAvailable: () => boolean;
+  searchNative: (
+    query: string,
+    latitude: number,
+    longitude: number,
+    radiusMeters: number,
+  ) => Promise<NativeMapKitStore[]>;
+}
+
+const defaultSearchAdapter: StoreSearchAdapter = {
+  isOnline: () => {
+    if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+      return navigator.onLine;
+    }
+    return true;
+  },
+  isNativeSearchAvailable: () => isAppleMapKitSearchAvailable(),
+  searchNative: (q, lat, lon, r) => searchAppleMapKitNearby(q, lat, lon, r),
+};
+
+function isLikelyOfflineError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes('offline') ||
+    msg.includes('network') ||
+    msg.includes('internet') ||
+    msg.includes('timed out') ||
+    msg.includes('nsurlerrordomain')
+  );
+}
+
+/**
+ * Searches for nearby supermarkets and grocery stores within `radiusMiles` of `origin`.
+ * Computes straight-line distances locally with Haversine and deduplicates results.
+ */
+export async function searchNearbyGroceryStores(
+  params: {
+    origin: Coordinates;
+    radiusMiles: StoreDistanceMiles;
+    query?: string;
+  },
+  adapter: StoreSearchAdapter = defaultSearchAdapter,
+): Promise<StoreSearchOutcome> {
+  if (!adapter.isOnline()) {
+    return {
+      status: 'offline',
+      stores: [],
+      message: 'You appear to be offline. Saved stores and manual entry still work without internet.',
+    };
+  }
+
+  if (!adapter.isNativeSearchAvailable()) {
+    return {
+      status: 'provider-unavailable',
+      stores: [],
+      message:
+        Platform.OS === 'ios'
+          ? 'Apple MapKit search requires an iOS development build (not available in Expo Go). Add a store manually or open Apple Maps below.'
+          : 'Built-in Apple MapKit search is iOS-only. Add a store manually or open your Maps app below.',
+    };
+  }
+
+  try {
+    const query = params.query?.trim() || 'grocery store supermarket';
+    const raw = await adapter.searchNative(
+      query,
+      params.origin.latitude,
+      params.origin.longitude,
+      milesToMeters(params.radiusMiles),
+    );
+
+    const mapped = raw.map((item, idx) => ({
+      id: item.providerId ? `mk-${item.providerId}` : `mk-${idx}-${item.name}`,
+      name: item.name,
+      address: item.address || undefined,
+      latitude: item.latitude,
+      longitude: item.longitude,
+      provider: 'apple-mapkit' as const,
+      providerId: item.providerId,
+    }));
+
+    const stores = processDiscoveredStores(mapped, {
+      origin: params.origin,
+      maxMiles: params.radiusMiles,
+    });
+
+    if (stores.length === 0) {
+      return {
+        status: 'empty',
+        stores: [],
+        message: `No grocery stores found within ${params.radiusMiles} ${params.radiusMiles === 1 ? 'mile' : 'miles'}. Try expanding the distance filter or adding a store manually.`,
+      };
+    }
+
+    return { status: 'ok', stores };
+  } catch (err) {
+    if (isLikelyOfflineError(err)) {
+      return {
+        status: 'offline',
+        stores: [],
+        message: 'Could not reach Apple Maps while offline. Saved stores and manual entry remain available.',
+      };
+    }
+    return {
+      status: 'error',
+      stores: [],
+      message: 'Could not search nearby stores right now. You can add a store manually instead.',
+    };
+  }
+}
+
+function currentMapsPlatform(): 'ios' | 'android' | 'web' {
+  if (Platform.OS === 'ios') return 'ios';
+  if (Platform.OS === 'android') return 'android';
+  return 'web';
+}
+
+/** Opens Apple Maps on iOS or the appropriate installed Maps app on other platforms. */
+export async function openStoreDirections(
+  store: Pick<DiscoveredStore, 'name' | 'address' | 'latitude' | 'longitude'>,
+): Promise<boolean> {
+  const platform = currentMapsPlatform();
+  const url = buildDirectionsUrl(store, platform);
+  try {
+    await Linking.openURL(url);
+    return true;
+  } catch {
+    if (platform !== 'web') {
+      try {
+        await Linking.openURL(buildDirectionsUrl(store, 'web'));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+}
+
+/** Opens the installed Maps app to browse grocery stores near the current coordinates. */
+export async function openMapsStoreSearch(query: string, origin: Coordinates | null): Promise<boolean> {
+  const platform = currentMapsPlatform();
+  const url = buildMapsSearchUrl(query, origin, platform);
+  try {
+    await Linking.openURL(url);
+    return true;
+  } catch {
+    if (platform !== 'web') {
+      try {
+        await Linking.openURL(buildMapsSearchUrl(query, origin, 'web'));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+}

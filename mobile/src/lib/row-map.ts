@@ -18,9 +18,11 @@ import type {
   PredictionPrefs,
   PredictionSnapshot,
   Purchase,
+  SavedStore,
   ScanRecord,
   ShoppingListItem,
   StorageLocation,
+  StoreProvider,
 } from '@/domain/types';
 
 export const invToRow = (userId: string, it: InventoryItem) => ({
@@ -263,6 +265,37 @@ export const snapshotFromRow = (r: Record<string, unknown>): PredictionSnapshot 
   outcome: (r.outcome as PredictionSnapshot['outcome'] | null) ?? undefined,
 });
 
+export const storeToRow = (userId: string, s: SavedStore) => ({
+  id: s.id,
+  user_id: userId,
+  name: s.name,
+  label: s.label ?? null,
+  address: s.address ?? null,
+  latitude: s.latitude ?? null,
+  longitude: s.longitude ?? null,
+  provider: s.provider,
+  provider_id: s.providerId ?? null,
+  favorite: s.favorite,
+  selected: s.selected,
+  created_at: s.createdAt,
+  updated_at: s.updatedAt,
+});
+
+export const storeFromRow = (r: Record<string, unknown>): SavedStore => ({
+  id: r.id as string,
+  name: r.name as string,
+  label: (r.label as string | null) ?? undefined,
+  address: (r.address as string | null) ?? undefined,
+  latitude: (r.latitude as number | null) ?? undefined,
+  longitude: (r.longitude as number | null) ?? undefined,
+  provider: (r.provider as StoreProvider | null) ?? 'manual',
+  providerId: (r.provider_id as string | null) ?? undefined,
+  favorite: Boolean(r.favorite),
+  selected: Boolean(r.selected),
+  createdAt: r.created_at as string,
+  updatedAt: r.updated_at as string,
+});
+
 /** The set of row ids believed to exist remotely, per collection. */
 export interface RemoteIds {
   inventory: Set<string>;
@@ -275,6 +308,7 @@ export interface RemoteIds {
   consumptions: Set<string>;
   events: Set<string>;
   snapshots: Set<string>;
+  stores: Set<string>;
 }
 
 export const emptyRemoteIds = (): RemoteIds => ({
@@ -288,6 +322,7 @@ export const emptyRemoteIds = (): RemoteIds => ({
   consumptions: new Set(),
   events: new Set(),
   snapshots: new Set(),
+  stores: new Set(),
 });
 
 export function remoteIdsFromState(state: AppState): RemoteIds {
@@ -302,6 +337,7 @@ export function remoteIdsFromState(state: AppState): RemoteIds {
     consumptions: new Set(state.consumptions.map((i) => i.id)),
     events: new Set((state.inventoryEvents ?? []).map((i) => i.id)),
     snapshots: new Set((state.predictionSnapshots ?? []).map((i) => i.id)),
+    stores: new Set((state.savedStores ?? []).map((i) => i.id)),
   };
 }
 
@@ -348,5 +384,6 @@ export function remapLegacy(
       notificationsEnabled: false,
     },
     predictionSnapshots: [],
+    savedStores: [],
   };
 }
