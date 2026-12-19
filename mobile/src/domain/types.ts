@@ -432,3 +432,74 @@ export interface ReceiptImageQuality {
   valid: boolean;
   warnings: string[];
 }
+
+// ── Offline intelligent grocery substitutions ──────────────────────────
+
+export type SubstitutionTier =
+  | 'same-product-different-size'
+  | 'equivalent-brand'
+  | 'similar-category'
+  | 'recipe-alternative';
+
+export type CookingContext =
+  | 'general'
+  | 'baking'
+  | 'sauce'
+  | 'pasta'
+  | 'soup'
+  | 'salad'
+  | 'stir-fry'
+  | 'roasting'
+  | 'breakfast'
+  | 'raw';
+
+export type DietaryAttribute =
+  | 'vegan'
+  | 'vegetarian'
+  | 'gluten-free'
+  | 'dairy-free'
+  | 'nut-free';
+
+export type AllergenTag =
+  | 'dairy'
+  | 'eggs'
+  | 'tree-nuts'
+  | 'peanuts'
+  | 'soy'
+  | 'wheat'
+  | 'fish'
+  | 'shellfish'
+  | 'sesame'
+  | 'unknown';
+
+export type SubstitutionConfidence = 'high' | 'medium' | 'low';
+
+export interface SubstitutionRule {
+  original: string;
+  replacement: string;
+  category: Category;
+  tier: 'similar-category' | 'recipe-alternative';
+  /** Multiplier applied to original quantity when well-established; null when unknown (never fabricated). */
+  quantityRatio: number | null;
+  /** Human-readable conversion note when known, e.g. "1:1 by volume" or "Use 3/4 the amount". */
+  ratioNote: string;
+  /** Contexts where this substitution works well. */
+  cookingContexts: CookingContext[];
+  /** Contexts where this substitution should be avoided or warned against. */
+  avoidContexts?: CookingContext[];
+  flavorDiff: string;
+  textureDiff: string;
+  dietaryAttributes: DietaryAttribute[];
+  potentialAllergens: AllergenTag[];
+  confidence: SubstitutionConfidence;
+}
+
+export interface SubstitutionFeedback {
+  id: string;
+  originalNormalized: string;
+  replacementNormalized: string;
+  acceptedCount: number;
+  rejectedCount: number;
+  lastDecision: 'accepted' | 'rejected';
+  updatedAt: string;
+}

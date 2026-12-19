@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 
 import { CategoryIcon } from '@/components/category-icon';
 import { ListAddBar } from '@/components/list-add-bar';
 import { Screen } from '@/components/screen';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { knownItems } from '@/domain/autofill';
@@ -18,6 +19,10 @@ import {
 } from '@/domain/priceIntelligence';
 import { groupByCategory, namesOnList, toDraft } from '@/domain/shoppingList';
 import { rankStores } from '@/domain/storePreferences';
+import {
+  findSubstitutionsForItem,
+  type RankedSubstitution,
+} from '@/domain/substitutions';
 import type { Category, ShoppingListItem, ShoppingSource } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -42,6 +47,8 @@ export default function ListScreen() {
     adjustListQuantity,
     removeListItem,
     clearPurchased,
+    acceptSubstitution,
+    rejectSubstitution,
   } = useAppStore();
 
   const [done, setDone] = useState(false);
@@ -49,6 +56,31 @@ export default function ListScreen() {
   const [tripStoreId, setTripStoreId] = useState<string | null>(null);
   const [customStoreName, setCustomStoreName] = useState('');
   const [spendInput, setSpendInput] = useState('');
+  const [altTarget, setAltTarget] = useState<ShoppingListItem | null>(null);
+  const [confirmedAllergens, setConfirmedAllergens] = useState<Record<string, boolean>>({});
+
+  const alternatives: RankedSubstitution[] = useMemo(() => {
+    if (!altTarget) return [];
+    return findSubstitutionsForItem(altTarget, {
+      priceHistory: state.priceHistory,
+      purchases: state.purchases,
+      mealPlans: state.mealPlans,
+      dietary: state.dietary,
+      feedback: state.substitutionFeedback,
+    });
+  }, [
+    altTarget,
+    state.priceHistory,
+    state.purchases,
+    state.mealPlans,
+    state.dietary,
+    state.substitutionFeedback,
+  ]);
+
+  const openAlternatives = (item: ShoppingListItem) => {
+    setConfirmedAllergens({});
+    setAltTarget(item);
+  };
 
   const sections = useMemo(
     () => groupByCategory(state.shoppingList, LABELS),
@@ -305,6 +337,7 @@ export default function ListScreen() {
                   onToggle={() => toggleChecked(item.id)}
                   onRemove={() => removeListItem(item.id)}
                   onAdjust={(d) => adjustListQuantity(item.id, d)}
+                  onFindAlternatives={() => openAlternatives(item)}
                 />
               ))}
             </Card>
@@ -416,6 +449,175 @@ export default function ListScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <Modal
+        visible={altTarget !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAltTarget(null)}>
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.altModalCard,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}>
+            <View style={styles.priceHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>
+                  Find Alternatives
+                </Text>
+                {altTarget && (
+                  <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
+                    For {altTarget.name} (qty {altTarget.quantity}) · offline suggestions
+                  </Text>
+                )}
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close alternatives"
+                onPress={() => setAltTarget(null)}
+                hitSlop={8}>
+                <Ionicons name="close" size={22} color={theme.textSecondary} />
+              </Pressable>
+            </View>
+
+            <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 10 }}>
+              {alternatives.length === 0 ? (
+                <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
+                  No offline alternatives matched this item under your current dietary preferences.
+                </Text>
+              ) : (
+                alternatives.map((alt) => {
+                  const needsCheck = alt.requiresAllergenConfirmation;
+                  const checkedOk = !needsCheck || Boolean(confirmedAllergens[alt.id]);
+                  return (
+                    <View
+                      key={alt.id}
+                      style={[styles.altCard, { borderColor: theme.border }]}>
+                      <View style={styles.altTopRow}>
+                        <Text style={[styles.altName, { color: theme.text }]}>
+                          {alt.replacementName}
+                        </Text>
+                        <Badge
+                          label={alt.tierLabel}
+                          tone={
+                            alt.tier === 'same-product-different-size' ||
+                            alt.tier === 'equivalent-brand'
+                              ? 'green'
+                              : 'neutral'
+                          }
+                        />
+                      </View>
+
+                      <View style={styles.altMetaRow}>
+                        <Text style={[styles.altMeta, { color: theme.text }]}>
+                          Qty:{' '}
+                          {alt.suggestedQuantity !== null
+                            ? `${alt.suggestedQuantity} (${alt.ratioNote})`
+                            : alt.ratioNote}
+                        </Text>
+                      </View>
+
+                      <Text style={[styles.altDesc, { color: theme.textSecondary }]}>
+                        {alt.reason} · Texture: {alt.textureDiff}
+                      </Text>
+
+                      <View style={styles.altBadgesRow}>
+                        <Badge
+                          label={`${alt.confidence} confidence`}
+                          tone={alt.confidence === 'high' ? 'green' : alt.confidence === 'medium' ? 'amber' : 'neutral'}
+                        />
+                        {alt.purchasedBefore && (
+                          <Badge label="Purchased before" tone="green" />
+                        )}
+                        {alt.historicalPriceCents !== undefined && (
+                          <Badge
+                            label={`Last ~${formatMinorCurrency(alt.historicalPriceCents, alt.historicalCurrency)}`}
+                            tone="neutral"
+                          />
+                        )}
+                      </View>
+
+                      {alt.contextWarning && (
+                        <Text style={styles.altWarn}>{alt.contextWarning}</Text>
+                      )}
+
+                      <Text style={[styles.altAllergen, { color: theme.textSecondary }]}>
+                        {alt.allergenNotice}
+                      </Text>
+
+                      {needsCheck && (
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: Boolean(confirmedAllergens[alt.id]) }}
+                          onPress={() =>
+                            setConfirmedAllergens((prev) => ({
+                              ...prev,
+                              [alt.id]: !prev[alt.id],
+                            }))
+                          }
+                          style={styles.allergenCheckRow}>
+                          <View
+                            style={[
+                              styles.allergenBox,
+                              confirmedAllergens[alt.id] && styles.allergenBoxChecked,
+                            ]}>
+                            {confirmedAllergens[alt.id] && (
+                              <Ionicons name="checkmark" size={12} color="#FFFFFF" />
+                            )}
+                          </View>
+                          <Text style={[styles.allergenCheckText, { color: theme.text }]}>
+                            I will verify package allergens before buying
+                          </Text>
+                        </Pressable>
+                      )}
+
+                      <View style={styles.altActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            if (!altTarget) return;
+                            rejectSubstitution({
+                              originalName: altTarget.name,
+                              replacementName: alt.replacementName,
+                            });
+                          }}
+                          style={[styles.rejectBtn, { borderColor: theme.border }]}>
+                          <Text style={[styles.rejectBtnText, { color: theme.textSecondary }]}>
+                            Reject
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={!checkedOk}
+                          onPress={() => {
+                            if (!altTarget || !checkedOk) return;
+                            acceptSubstitution({
+                              itemId: altTarget.id,
+                              originalName: altTarget.name,
+                              replacementName: alt.replacementName,
+                              newQuantity:
+                                alt.suggestedQuantity !== null
+                                  ? Math.max(1, Math.round(alt.suggestedQuantity))
+                                  : undefined,
+                            });
+                            setAltTarget(null);
+                          }}
+                          style={[
+                            styles.acceptBtn,
+                            !checkedOk && { opacity: 0.45 },
+                          ]}>
+                          <Text style={styles.acceptBtnText}>Use alternative</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -426,12 +628,14 @@ function ListRow({
   onToggle,
   onRemove,
   onAdjust,
+  onFindAlternatives,
 }: {
   item: ShoppingListItem;
   divider: boolean;
   onToggle: () => void;
   onRemove: () => void;
   onAdjust: (delta: number) => void;
+  onFindAlternatives: () => void;
 }) {
   const theme = useTheme();
   const reason = item.reason ?? SOURCE_LABEL[item.source];
@@ -465,7 +669,11 @@ function ListRow({
           {item.checked && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
         </Pressable>
         <CategoryIcon category={item.category} size={36} />
-        <View style={styles.rowText}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Find alternatives for ${item.name}`}
+          onPress={onFindAlternatives}
+          style={styles.rowText}>
           <Text
             style={[
               styles.itemName,
@@ -474,8 +682,11 @@ function ListRow({
             ]}>
             {item.name}
           </Text>
-          <Text style={[styles.itemReason, { color: theme.textSecondary }]}>{reason}</Text>
-        </View>
+          <Text style={[styles.itemReason, { color: theme.textSecondary }]}>
+            {reason}
+            {!item.checked ? ' · Tap for alternatives' : ''}
+          </Text>
+        </Pressable>
         <View style={styles.qtyGroup}>
           <Pressable
             accessibilityRole="button"
@@ -756,4 +967,70 @@ const styles = StyleSheet.create({
   priceAmount: { fontSize: 14.5, fontWeight: '800' },
   priceDiff: { fontSize: 11.5, fontWeight: '600', color: Brand.amber },
   priceDisclaimer: { fontSize: 11, fontStyle: 'italic', marginTop: 2 },
+  altModalCard: {
+    width: '100%',
+    maxWidth: 460,
+    borderRadius: Radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  altCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.md,
+    padding: Spacing.three,
+    gap: 6,
+  },
+  altTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  altName: { fontSize: 15, fontWeight: '800', flex: 1 },
+  altMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  altMeta: { fontSize: 12.5, fontWeight: '600' },
+  altDesc: { fontSize: 12.5, lineHeight: 17 },
+  altBadgesRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  altWarn: { fontSize: 12, fontWeight: '600', color: Brand.amber },
+  altAllergen: { fontSize: 11, fontStyle: 'italic' },
+  allergenCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+  },
+  allergenBox: {
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: Brand.green700,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  allergenBoxChecked: {
+    backgroundColor: Brand.green700,
+  },
+  allergenCheckText: { fontSize: 12, fontWeight: '600', flex: 1 },
+  altActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 2,
+  },
+  rejectBtn: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  rejectBtnText: { fontSize: 12.5, fontWeight: '600' },
+  acceptBtn: {
+    backgroundColor: Brand.green700,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  acceptBtnText: { fontSize: 12.5, fontWeight: '700', color: '#FFFFFF' },
 });

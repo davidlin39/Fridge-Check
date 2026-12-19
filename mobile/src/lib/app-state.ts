@@ -21,6 +21,7 @@ import type {
   ShoppingListItem,
   ShoppingTrip,
   StorePreferences,
+  SubstitutionFeedback,
 } from '@/domain/types';
 
 export interface AppState {
@@ -45,6 +46,8 @@ export interface AppState {
   priceHistory?: PriceHistoryEntry[];
   /** Fingerprints of already-imported receipts for idempotent duplicate prevention. */
   importedReceiptFingerprints?: string[];
+  /** Accepted/rejected grocery substitution history (synced to Supabase). */
+  substitutionFeedback?: SubstitutionFeedback[];
 }
 
 export const emptyState = (): AppState => ({
