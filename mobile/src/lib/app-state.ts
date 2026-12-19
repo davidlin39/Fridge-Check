@@ -3,6 +3,7 @@
  * and the Supabase sync layer.
  */
 
+import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
 import type {
   DietaryPrefs,
   IngredientPreference,
@@ -17,6 +18,8 @@ import type {
   SavedStore,
   ScanRecord,
   ShoppingListItem,
+  ShoppingTrip,
+  StorePreferences,
 } from '@/domain/types';
 
 export interface AppState {
@@ -33,6 +36,8 @@ export interface AppState {
   predictionPrefs: PredictionPrefs;
   predictionSnapshots: PredictionSnapshot[];
   savedStores: SavedStore[];
+  shoppingTrips: ShoppingTrip[];
+  storePrefs: StorePreferences;
 }
 
 export const emptyState = (): AppState => ({
@@ -56,6 +61,8 @@ export const emptyState = (): AppState => ({
   },
   predictionSnapshots: [],
   savedStores: [],
+  shoppingTrips: [],
+  storePrefs: { ...DEFAULT_STORE_PREFS },
 });
 
 /** True when a snapshot has no user data worth migrating or caching. */
@@ -72,17 +79,20 @@ export function isEmptyState(state: Partial<AppState> | null | undefined): boole
     (state.consumptions?.length ?? 0) === 0 &&
     (state.inventoryEvents?.length ?? 0) === 0 &&
     (state.predictionSnapshots?.length ?? 0) === 0 &&
-    (state.savedStores?.length ?? 0) === 0
+    (state.savedStores?.length ?? 0) === 0 &&
+    (state.shoppingTrips?.length ?? 0) === 0
   );
 }
 
 /**
  * Resets sample inventory/list/demo collections while preserving the user's
- * saved grocery stores and their active selection.
+ * saved grocery stores, trip history, and store preferences.
  */
 export function preserveSavedStoresOnReset(current: AppState, seed: AppState): AppState {
   return {
     ...seed,
     savedStores: current.savedStores ?? [],
+    shoppingTrips: current.shoppingTrips ?? [],
+    storePrefs: current.storePrefs ?? { ...DEFAULT_STORE_PREFS },
   };
 }

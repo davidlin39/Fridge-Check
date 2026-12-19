@@ -4,6 +4,7 @@
  */
 
 import { defaultLocationFor } from '@/domain/categories';
+import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
 import type { AppState } from '@/lib/app-state';
 import type {
   Category,
@@ -21,7 +22,11 @@ import type {
   SavedStore,
   ScanRecord,
   ShoppingListItem,
+  ShoppingTrip,
+  ShoppingTripItem,
   StorageLocation,
+  StoreDistanceMiles,
+  StorePreferences,
   StoreProvider,
 } from '@/domain/types';
 
@@ -97,6 +102,8 @@ export const purchaseToRow = (userId: string, p: Purchase) => ({
   name: p.name,
   category: p.category,
   quantity: p.quantity,
+  store_id: p.storeId ?? null,
+  shopping_trip_id: p.shoppingTripId ?? null,
   purchased_at: p.purchasedAt,
 });
 
@@ -106,6 +113,8 @@ export const purchaseFromRow = (r: Record<string, unknown>): Purchase => ({
   category: r.category as Category,
   quantity: r.quantity as number,
   batchId: r.batch_id as string,
+  storeId: (r.store_id as string | null) ?? undefined,
+  shoppingTripId: (r.shopping_trip_id as string | null) ?? undefined,
   purchasedAt: r.purchased_at as string,
 });
 
@@ -296,6 +305,51 @@ export const storeFromRow = (r: Record<string, unknown>): SavedStore => ({
   updatedAt: r.updated_at as string,
 });
 
+export const tripToRow = (userId: string, t: ShoppingTrip) => ({
+  id: t.id,
+  user_id: userId,
+  batch_id: t.batchId,
+  store_id: t.storeId ?? null,
+  store_name: t.storeName,
+  shopped_at: t.shoppedAt,
+  item_count: t.itemCount,
+  total_spend: t.totalSpend ?? null,
+  items: t.items,
+});
+
+export const tripFromRow = (r: Record<string, unknown>): ShoppingTrip => ({
+  id: r.id as string,
+  userId: (r.user_id as string | null) ?? undefined,
+  batchId: r.batch_id as string,
+  storeId: (r.store_id as string | null) ?? undefined,
+  storeName: r.store_name as string,
+  shoppedAt: r.shopped_at as string,
+  itemCount: Number(r.item_count ?? 0),
+  totalSpend:
+    r.total_spend !== null && r.total_spend !== undefined ? Number(r.total_spend) : undefined,
+  items: ((r.items as ShoppingTripItem[] | null) ?? []) as ShoppingTripItem[],
+});
+
+export const storePrefsToRow = (userId: string, p: StorePreferences) => ({
+  user_id: userId,
+  primary_store_id: p.primaryStoreId ?? null,
+  personalization_enabled: p.personalizationEnabled,
+  max_distance_miles: p.maxDistanceMiles,
+  updated_at: new Date().toISOString(),
+});
+
+export const storePrefsFromRow = (r: Record<string, unknown>): StorePreferences => ({
+  primaryStoreId: (r.primary_store_id as string | null) ?? undefined,
+  personalizationEnabled:
+    typeof r.personalization_enabled === 'boolean'
+      ? r.personalization_enabled
+      : DEFAULT_STORE_PREFS.personalizationEnabled,
+  maxDistanceMiles:
+    ([1, 3, 5, 10, 25].includes(Number(r.max_distance_miles))
+      ? Number(r.max_distance_miles)
+      : DEFAULT_STORE_PREFS.maxDistanceMiles) as StoreDistanceMiles,
+});
+
 /** The set of row ids believed to exist remotely, per collection. */
 export interface RemoteIds {
   inventory: Set<string>;
@@ -309,6 +363,7 @@ export interface RemoteIds {
   events: Set<string>;
   snapshots: Set<string>;
   stores: Set<string>;
+  trips: Set<string>;
 }
 
 export const emptyRemoteIds = (): RemoteIds => ({
@@ -323,6 +378,7 @@ export const emptyRemoteIds = (): RemoteIds => ({
   events: new Set(),
   snapshots: new Set(),
   stores: new Set(),
+  trips: new Set(),
 });
 
 export function remoteIdsFromState(state: AppState): RemoteIds {
@@ -338,6 +394,7 @@ export function remoteIdsFromState(state: AppState): RemoteIds {
     events: new Set((state.inventoryEvents ?? []).map((i) => i.id)),
     snapshots: new Set((state.predictionSnapshots ?? []).map((i) => i.id)),
     stores: new Set((state.savedStores ?? []).map((i) => i.id)),
+    trips: new Set((state.shoppingTrips ?? []).map((i) => i.id)),
   };
 }
 
@@ -385,5 +442,7 @@ export function remapLegacy(
     },
     predictionSnapshots: [],
     savedStores: [],
+    shoppingTrips: [],
+    storePrefs: { ...DEFAULT_STORE_PREFS },
   };
 }

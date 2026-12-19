@@ -77,6 +77,8 @@ describe('remote id tracking', () => {
       savedRecipes: [meal], preferences: [], mealPlans: [], consumptions: [],
       dietary: { tags: [] },
       inventoryEvents: [], predictionSnapshots: [], savedStores: [],
+      shoppingTrips: [],
+      storePrefs: { personalizationEnabled: true, maxDistanceMiles: 10 },
       predictionPrefs: {
         shoppingDays: [6], coverageDays: 7, reminderDays: 3,
         safetyDays: 0, autoSuggest: true, notificationsEnabled: false,

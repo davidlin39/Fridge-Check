@@ -10,6 +10,7 @@
 
 import * as Crypto from 'expo-crypto';
 
+import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
 import { normalizeSavedStoresSelection } from '@/domain/stores';
 import type { AppState } from '@/lib/app-state';
 import {
@@ -41,11 +42,15 @@ import {
   snapshotFromRow,
   snapshotToRow,
   storeFromRow,
+  storePrefsFromRow,
+  storePrefsToRow,
   storeToRow,
+  tripFromRow,
+  tripToRow,
   type RemoteIds,
 } from '@/lib/row-map';
 import { DEFAULT_PREDICTION_PREFS } from '@/domain/predictions';
-import type { DietaryPrefs, PredictionPrefs } from '@/domain/types';
+import type { DietaryPrefs, PredictionPrefs, StorePreferences } from '@/domain/types';
 import { supabase } from '@/lib/supabase';
 
 export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
@@ -54,22 +59,39 @@ export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
 
 /** Fetches the full account state. Throws on network failure. */
 export async function loadRemoteState(): Promise<AppState> {
-  const [inv, list, scans, purchases, recipes, prefs, plans, cooks, dietary, events, predPrefs, snaps, stores] =
-    await Promise.all([
-      supabase.from('inventory_items').select('*').order('added_at'),
-      supabase.from('shopping_list_items').select('*').order('added_at'),
-      supabase.from('scan_history').select('*').order('created_at', { ascending: false }),
-      supabase.from('purchase_history').select('*').order('purchased_at'),
-      supabase.from('saved_recipes').select('*').order('created_at'),
-      supabase.from('ingredient_preferences').select('*').order('created_at'),
-      supabase.from('meal_plans').select('*').order('week_start'),
-      supabase.from('meal_consumption_history').select('*').order('cooked_at'),
-      supabase.from('dietary_preferences').select('*').maybeSingle(),
-      supabase.from('inventory_events').select('*').order('occurred_at'),
-      supabase.from('prediction_preferences').select('*').maybeSingle(),
-      supabase.from('prediction_history').select('*').order('predicted_at'),
-      supabase.from('saved_stores').select('*').order('created_at', { ascending: false }),
-    ]);
+  const [
+    inv,
+    list,
+    scans,
+    purchases,
+    recipes,
+    prefs,
+    plans,
+    cooks,
+    dietary,
+    events,
+    predPrefs,
+    snaps,
+    stores,
+    trips,
+    storePrefs,
+  ] = await Promise.all([
+    supabase.from('inventory_items').select('*').order('added_at'),
+    supabase.from('shopping_list_items').select('*').order('added_at'),
+    supabase.from('scan_history').select('*').order('created_at', { ascending: false }),
+    supabase.from('purchase_history').select('*').order('purchased_at'),
+    supabase.from('saved_recipes').select('*').order('created_at'),
+    supabase.from('ingredient_preferences').select('*').order('created_at'),
+    supabase.from('meal_plans').select('*').order('week_start'),
+    supabase.from('meal_consumption_history').select('*').order('cooked_at'),
+    supabase.from('dietary_preferences').select('*').maybeSingle(),
+    supabase.from('inventory_events').select('*').order('occurred_at'),
+    supabase.from('prediction_preferences').select('*').maybeSingle(),
+    supabase.from('prediction_history').select('*').order('predicted_at'),
+    supabase.from('saved_stores').select('*').order('created_at', { ascending: false }),
+    supabase.from('shopping_trips').select('*').order('shopped_at', { ascending: false }),
+    supabase.from('store_preferences').select('*').maybeSingle(),
+  ]);
   const err =
     inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ??
     prefs.error ?? plans.error ?? cooks.error ?? dietary.error ?? events.error ??
@@ -91,6 +113,11 @@ export async function loadRemoteState(): Promise<AppState> {
     savedStores: stores.error
       ? []
       : normalizeSavedStoresSelection((stores.data ?? []).map(storeFromRow)),
+    shoppingTrips: trips.error ? [] : (trips.data ?? []).map(tripFromRow),
+    storePrefs:
+      !storePrefs.error && storePrefs.data
+        ? storePrefsFromRow(storePrefs.data)
+        : { ...DEFAULT_STORE_PREFS },
   };
 }
 
@@ -107,7 +134,8 @@ export type TableName =
   | 'consumptions'
   | 'events'
   | 'snapshots'
-  | 'stores';
+  | 'stores'
+  | 'trips';
 
 interface TableSpec {
   table: string;
@@ -145,6 +173,10 @@ const TABLES: Record<TableName, TableSpec> = {
   stores: {
     table: 'saved_stores',
     toRow: storeToRow as TableSpec['toRow'],
+  },
+  trips: {
+    table: 'shopping_trips',
+    toRow: tripToRow as TableSpec['toRow'],
   },
 };
 
@@ -281,6 +313,21 @@ export async function pushPredictionPrefs(
     .upsert(predPrefsToRow(userId, prefs), { onConflict: 'user_id' });
   if (error) {
     console.warn('sync prediction prefs failed:', error.message);
+    return false;
+  }
+  return true;
+}
+
+/** Upserts the single store-preferences row for the user. */
+export async function pushStorePrefs(
+  userId: string,
+  prefs: StorePreferences,
+): Promise<boolean> {
+  const { error } = await supabase
+    .from('store_preferences')
+    .upsert(storePrefsToRow(userId, prefs), { onConflict: 'user_id' });
+  if (error) {
+    console.warn('sync store prefs failed:', error.message);
     return false;
   }
   return true;

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 
 import { CategoryIcon } from '@/components/category-icon';
@@ -13,6 +13,7 @@ import { knownItems } from '@/domain/autofill';
 import { CATEGORY_META } from '@/domain/categories';
 import { restockSuggestions } from '@/domain/inventory';
 import { groupByCategory, namesOnList, toDraft } from '@/domain/shoppingList';
+import { rankStores } from '@/domain/storePreferences';
 import type { Category, ShoppingListItem, ShoppingSource } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -40,6 +41,10 @@ export default function ListScreen() {
   } = useAppStore();
 
   const [done, setDone] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [tripStoreId, setTripStoreId] = useState<string | null>(null);
+  const [customStoreName, setCustomStoreName] = useState('');
+  const [spendInput, setSpendInput] = useState('');
 
   const sections = useMemo(
     () => groupByCategory(state.shoppingList, LABELS),
@@ -71,13 +76,41 @@ export default function ListScreen() {
   const total = state.shoppingList.length;
   const checked = state.shoppingList.filter((it) => it.checked).length;
   const progress = total === 0 ? 0 : checked / total;
+  const rankedSavedStores = useMemo(
+    () =>
+      rankStores(state.savedStores ?? [], state.shoppingTrips ?? [], {
+        prefs: state.storePrefs,
+      }),
+    [state.savedStores, state.shoppingTrips, state.storePrefs],
+  );
   const selectedStore = useMemo(
-    () => (state.savedStores ?? []).find((s) => s.selected) ?? null,
-    [state.savedStores],
+    () =>
+      (state.savedStores ?? []).find((s) => s.selected) ??
+      rankedSavedStores[0]?.store ??
+      null,
+    [state.savedStores, rankedSavedStores],
   );
 
-  const markPurchased = () => {
-    clearPurchased();
+  const openCheckout = () => {
+    setTripStoreId(selectedStore?.id ?? null);
+    setCustomStoreName('');
+    setSpendInput('');
+    setCheckoutOpen(true);
+  };
+
+  const confirmCheckout = () => {
+    const picked = (state.savedStores ?? []).find((s) => s.id === tripStoreId);
+    const storeName = picked?.name ?? customStoreName.trim();
+    const parsedSpend = Number.parseFloat(spendInput.replace(/[^0-9.]/g, ''));
+    const totalSpend =
+      Number.isFinite(parsedSpend) && parsedSpend >= 0 ? parsedSpend : undefined;
+
+    clearPurchased(
+      storeName
+        ? { storeId: picked?.id, storeName, totalSpend }
+        : undefined,
+    );
+    setCheckoutOpen(false);
     setDone(true);
     setTimeout(() => setDone(false), 2500);
   };
@@ -203,9 +236,106 @@ export default function ListScreen() {
         <Button
           title={`Mark ${checked} purchased & move to fridge`}
           icon="basket-outline"
-          onPress={markPurchased}
+          onPress={openCheckout}
         />
       )}
+
+      <Modal
+        visible={checkoutOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCheckoutOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setCheckoutOpen(false)}>
+          <Pressable
+            style={[
+              styles.modalCard,
+              { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+            ]}
+            onPress={() => {}}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>
+              Complete shopping trip
+            </Text>
+            <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
+              Select which store you visited for these {checked} item{checked === 1 ? '' : 's'}
+              {' '}(optional).
+            </Text>
+
+            {rankedSavedStores.length > 0 && (
+              <View style={styles.modalChips}>
+                {rankedSavedStores.map(({ store }) => {
+                  const active = tripStoreId === store.id;
+                  return (
+                    <Pressable
+                      key={store.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => {
+                        setTripStoreId(active ? null : store.id);
+                        if (!active) setCustomStoreName('');
+                      }}
+                      style={[
+                        styles.modalChip,
+                        {
+                          backgroundColor: active ? Brand.green900 : theme.background,
+                          borderColor: active ? Brand.green900 : theme.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.modalChipText,
+                          { color: active ? '#FFFFFF' : theme.text },
+                        ]}>
+                        {store.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            <TextInput
+              value={customStoreName}
+              onChangeText={(v) => {
+                setCustomStoreName(v);
+                if (v.trim()) setTripStoreId(null);
+              }}
+              placeholder="Or type another store name (optional)"
+              placeholderTextColor={theme.textSecondary}
+              style={[
+                styles.modalInput,
+                { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
+              ]}
+            />
+
+            <TextInput
+              value={spendInput}
+              onChangeText={setSpendInput}
+              keyboardType="decimal-pad"
+              placeholder="Total spending, e.g. 48.50 (optional)"
+              placeholderTextColor={theme.textSecondary}
+              style={[
+                styles.modalInput,
+                { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
+              ]}
+            />
+
+            <View style={styles.modalActions}>
+              <Button
+                title="Cancel"
+                variant="ghost"
+                compact
+                onPress={() => setCheckoutOpen(false)}
+              />
+              <Button
+                title="Confirm purchase"
+                icon="checkmark-outline"
+                compact
+                onPress={confirmCheckout}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </Screen>
   );
 }
@@ -469,5 +599,52 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     minWidth: 40,
     textAlign: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: Spacing.four,
+  },
+  modalCard: {
+    borderRadius: Radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  modalSub: {
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
+  modalChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  modalChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  modalChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  modalInput: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
+    fontSize: 14.5,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: Spacing.two,
   },
 });
