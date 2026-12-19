@@ -208,7 +208,12 @@ def _call_model(prompt: str, images: list[PreparedImage], schema_name: str, sche
         for img in images
     ]
 
-    client = OpenAI(api_key=settings.openai_api_key, timeout=settings.openai_timeout_seconds)
+    # max_retries=0 prevents hidden SDK retries from issuing duplicate billable OpenAI calls.
+    client = OpenAI(
+        api_key=settings.openai_api_key,
+        timeout=settings.openai_timeout_seconds,
+        max_retries=0,
+    )
     try:
         resp = client.responses.create(
             model=settings.openai_model,

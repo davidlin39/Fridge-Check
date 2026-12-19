@@ -239,9 +239,13 @@ export async function pushCollection(
           if (clearErr) throw new Error(clearErr.message);
         }
       }
+      const onConflict =
+        collection === 'subFeedback'
+          ? 'user_id,original_normalized,replacement_normalized'
+          : 'id';
       const { error } = await supabase
         .from(spec.table)
-        .upsert(rows, { onConflict: 'id' });
+        .upsert(rows, { onConflict });
       if (error) throw new Error(error.message);
     }
     if (!spec.appendOnly) {

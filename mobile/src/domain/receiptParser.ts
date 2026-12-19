@@ -34,8 +34,8 @@ const SENSITIVE_LINE_PATTERNS: RegExp[] = [
   /\b(?:VISA|MASTERCARD|MASTER\s*CARD|AMEX|AMERICAN\s*EXPRESS|DISCOVER|DEBIT\s*CARD|CREDIT\s*CARD|EBT|CHIP\s*READ|CONTACTLESS|APPLE\s*PAY|GOOGLE\s*PAY|TAP\s*TO\s*PAY)\b/i,
   // Payment identifiers & EMV / authorization codes
   /\b(?:AUTH(?:ORIZATION)?|APPR(?:OVAL)?|APPROVAL\s*CODE|REF\s*#|REF\s*NO|TRACE\s*#|STAN|AID|TVR|TSI|IAD|ARC|TC|AC|ARQC|SEQ\s*#|TRANS(?:ACTION)?\s*ID|TXN\s*ID|PAYMENT\s*ID|BATCH\s*#|INVOICE\s*#)\b/i,
-  // Loyalty / rewards / member card numbers
-  /\b(?:LOYALTY|REWARDS?|MEMBER(?:SHIP)?|CLUB\s*CARD|SHOPPER\s*CARD|PLUS\s*CARD|ADVANTAGE\s*CARD|SAVINGS\s*CARD|VIP\s*CARD|CARD\s*#|ACCT\s*#)\s*(?:NO\.?|NUM(?:BER)?|#|:)?\s*[A-Z0-9*-]{3,}/i,
+  // Loyalty / rewards / member card numbers (including MEMBER ID:, LOYALTY ID:, etc.)
+  /\b(?:LOYALTY|REWARDS?|MEMBER(?:SHIP)?|CLUB\s*CARD|SHOPPER\s*CARD|PLUS\s*CARD|ADVANTAGE\s*CARD|SAVINGS\s*CARD|VIP\s*CARD|CARD\s*#|ACCT\s*#)\s*(?:ID|NO\.?|NUM(?:BER)?|#|:)?\s*:?\s*[A-Z0-9*-]{3,}/i,
   // Cashier / clerk / operator / register identifiers
   /\b(?:CASHIER|CLERK|OPERATOR|ASSOCIATE|CHECKER|SERVER|TELLER|REGISTER|REG\s*#|LANE\s*#|TERM(?:INAL)?\s*#|POS\s*#|OP\s*#)\b/i,
 ];
