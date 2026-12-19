@@ -7,13 +7,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FoodThumb } from '@/components/food-thumb';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Brand, Spacing } from '@/constants/theme';
+import { Brand, Radius, Spacing } from '@/constants/theme';
+import { inferItemDefaults } from '@/domain/autofill';
+import { CATEGORY_META } from '@/domain/categories';
 import {
   consumptionTotals,
   cookedMealStats,
@@ -21,6 +24,12 @@ import {
   evaluateSnapshots,
   purchaseStats,
 } from '@/domain/predictions';
+import {
+  computeSpendingInsights,
+  formatMinorCurrency,
+  toMinorUnits,
+} from '@/domain/priceIntelligence';
+import type { Category } from '@/domain/types';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
 
@@ -44,9 +53,45 @@ const CONFIDENCE_TONE: Record<string, BadgeTone> = {
 export default function InsightsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { state, predictions } = useAppStore();
+  const { state, predictions, recordManualPrice } = useAppStore();
   const [windowDays, setWindowDays] = useState<number>(30);
+  const [showManualPrice, setShowManualPrice] = useState(false);
+  const [mpName, setMpName] = useState('');
+  const [mpStore, setMpStore] = useState('');
+  const [mpPrice, setMpPrice] = useState('');
+  const [mpBrand, setMpBrand] = useState('');
   const now = useMemo(() => new Date(), []);
+
+  const spending = useMemo(
+    () => computeSpendingInsights(state.priceHistory ?? [], state.shoppingTrips ?? [], { now }),
+    [state.priceHistory, state.shoppingTrips, now],
+  );
+  const hasSpending =
+    spending.monthlySpendCents > 0 ||
+    spending.byStore.length > 0 ||
+    spending.priceTrends.length > 0;
+  const maxStoreSpend = spending.byStore[0]?.cents ?? 1;
+  const maxCatSpend = spending.byCategory[0]?.cents ?? 1;
+
+  const submitManualPrice = () => {
+    const cleanName = mpName.trim();
+    const parsed = Number.parseFloat(mpPrice.replace(/[^0-9.]/g, ''));
+    if (!cleanName || !Number.isFinite(parsed) || parsed <= 0) return;
+    const inferred = inferItemDefaults(cleanName);
+    recordManualPrice({
+      itemName: cleanName,
+      brand: mpBrand.trim() || undefined,
+      category: inferred?.category ?? 'other',
+      storeName: mpStore.trim() || undefined,
+      pricePaidCents: toMinorUnits(parsed),
+      quantity: 1,
+      unit: 'item',
+    });
+    setMpName('');
+    setMpPrice('');
+    setMpBrand('');
+    setShowManualPrice(false);
+  };
 
   const events = useMemo(
     () =>
@@ -94,7 +139,8 @@ export default function InsightsScreen() {
   );
 
   const maxConsumed = consumed[0]?.qty ?? 0;
-  const hasData = consumed.length || bought.length || cooked.length || shortages.length;
+  const hasData =
+    consumed.length || bought.length || cooked.length || shortages.length || hasSpending;
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top + Spacing.two }]}>
@@ -138,6 +184,228 @@ export default function InsightsScreen() {
               or mark meals as cooked. Forecasts improve as history grows.
             </Text>
           </Card>
+        )}
+
+        <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+          GROCERY SPENDING
+        </Text>
+        <Card style={styles.spendSummaryCard}>
+          <View style={styles.spendSummaryRow}>
+            <View style={styles.spendStat}>
+              <Text style={[styles.spendLabel, { color: theme.textSecondary }]}>WEEKLY (7D)</Text>
+              <Text style={[styles.spendAmount, { color: theme.text }]}>
+                {formatMinorCurrency(spending.weeklySpendCents, spending.currency)}
+              </Text>
+            </View>
+            <View style={[styles.spendDivider, { backgroundColor: theme.border }]} />
+            <View style={styles.spendStat}>
+              <Text style={[styles.spendLabel, { color: theme.textSecondary }]}>MONTHLY (30D)</Text>
+              <Text style={[styles.spendAmount, { color: theme.text }]}>
+                {formatMinorCurrency(spending.monthlySpendCents, spending.currency)}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.spendActionsRow}>
+            <Text style={[styles.spendDisclaimer, { color: theme.textSecondary }]}>
+              From confirmed receipts & manual prices only.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setShowManualPrice((v) => !v)}
+              style={styles.logPriceBtn}>
+              <Ionicons name={showManualPrice ? 'close' : 'add'} size={14} color={Brand.green700} />
+              <Text style={styles.logPriceBtnText}>
+                {showManualPrice ? 'Cancel' : 'Log price'}
+              </Text>
+            </Pressable>
+          </View>
+          {showManualPrice && (
+            <View style={[styles.manualForm, { borderTopColor: theme.border }]}>
+              <TextInput
+                value={mpName}
+                onChangeText={setMpName}
+                placeholder="Item name (e.g. Organic Eggs)"
+                placeholderTextColor={theme.textSecondary}
+                style={[styles.manualInput, { color: theme.text, borderColor: theme.border }]}
+              />
+              <View style={styles.manualRow}>
+                <TextInput
+                  value={mpStore}
+                  onChangeText={setMpStore}
+                  placeholder="Store (e.g. Trader Joe's)"
+                  placeholderTextColor={theme.textSecondary}
+                  style={[styles.manualInput, { flex: 1, color: theme.text, borderColor: theme.border }]}
+                />
+                <TextInput
+                  value={mpPrice}
+                  onChangeText={setMpPrice}
+                  placeholder="Price ($)"
+                  placeholderTextColor={theme.textSecondary}
+                  keyboardType="decimal-pad"
+                  style={[styles.manualInput, { width: 96, color: theme.text, borderColor: theme.border }]}
+                />
+              </View>
+              <TextInput
+                value={mpBrand}
+                onChangeText={setMpBrand}
+                placeholder="Brand (optional)"
+                placeholderTextColor={theme.textSecondary}
+                style={[styles.manualInput, { color: theme.text, borderColor: theme.border }]}
+              />
+              <Button title="Save purchase price" onPress={submitManualPrice} />
+            </View>
+          )}
+        </Card>
+
+        {spending.byStore.length > 0 && (
+          <>
+            <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+              SPENDING BY STORE
+            </Text>
+            <Card style={styles.group}>
+              {spending.byStore.map((s, i) => (
+                <View
+                  key={s.label}
+                  style={[styles.row, i > 0 && styles.rowBorder, { borderTopColor: theme.border }]}>
+                  <View style={styles.rowText}>
+                    <Text style={[styles.rowTitle, { color: theme.text }]}>{s.label}</Text>
+                    <View style={[styles.barTrack, { backgroundColor: theme.backgroundElement }]}>
+                      <View
+                        style={[
+                          styles.barFill,
+                          { width: `${Math.max(6, (s.cents / maxStoreSpend) * 100)}%` },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                  <Text style={[styles.rowValue, { color: theme.text }]}>
+                    {formatMinorCurrency(s.cents, spending.currency)}
+                  </Text>
+                </View>
+              ))}
+            </Card>
+          </>
+        )}
+
+        {spending.byCategory.length > 0 && (
+          <>
+            <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+              SPENDING BY CATEGORY
+            </Text>
+            <Card style={styles.group}>
+              {spending.byCategory.map((c, i) => (
+                <View
+                  key={c.label}
+                  style={[styles.row, i > 0 && styles.rowBorder, { borderTopColor: theme.border }]}>
+                  <View style={styles.rowText}>
+                    <Text style={[styles.rowTitle, { color: theme.text }]}>
+                      {CATEGORY_META[c.label as Category]?.label ?? c.label}
+                    </Text>
+                    <View style={[styles.barTrack, { backgroundColor: theme.backgroundElement }]}>
+                      <View
+                        style={[
+                          styles.barFill,
+                          { width: `${Math.max(6, (c.cents / maxCatSpend) * 100)}%` },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                  <Text style={[styles.rowValue, { color: theme.text }]}>
+                    {formatMinorCurrency(c.cents, spending.currency)}
+                  </Text>
+                </View>
+              ))}
+            </Card>
+          </>
+        )}
+
+        {spending.mostExpensive.length > 0 && (
+          <>
+            <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+              MOST EXPENSIVE PURCHASES
+            </Text>
+            <Card style={styles.group}>
+              {spending.mostExpensive.map((m, i) => (
+                <View
+                  key={`${m.itemName}-${m.recordedAt}-${i}`}
+                  style={[styles.row, i > 0 && styles.rowBorder, { borderTopColor: theme.border }]}>
+                  <View style={styles.rowText}>
+                    <Text style={[styles.rowTitle, { color: theme.text }]}>{m.itemName}</Text>
+                    <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                      {m.storeName ? `${m.storeName} · ` : ''}
+                      {fmtDate(m.recordedAt)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.rowValue, { color: theme.text }]}>
+                    {formatMinorCurrency(m.cents, spending.currency)}
+                  </Text>
+                </View>
+              ))}
+            </Card>
+          </>
+        )}
+
+        {spending.priceTrends.length > 0 && (
+          <>
+            <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+              HISTORICAL INGREDIENT PRICE TRENDS
+            </Text>
+            <Card style={styles.group}>
+              {spending.priceTrends.map((t, i) => (
+                <View
+                  key={t.normalizedName}
+                  style={[styles.row, i > 0 && styles.rowBorder, { borderTopColor: theme.border }]}>
+                  <View style={styles.rowText}>
+                    <Text style={[styles.rowTitle, { color: theme.text }]}>{t.itemName}</Text>
+                    <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                      Range {formatMinorCurrency(t.minCents, t.currency)}–
+                      {formatMinorCurrency(t.maxCents, t.currency)} · {t.observations}× · last{' '}
+                      {fmtDate(t.latestObservedAt)}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                    <Text style={[styles.rowValue, { color: theme.text }]}>
+                      {formatMinorCurrency(t.latestCents, t.currency)}
+                    </Text>
+                    {t.observations > 1 && (
+                      <Badge
+                        label={`${t.changePct > 0 ? '+' : ''}${t.changePct}%`}
+                        tone={t.changePct > 5 ? 'amber' : t.changePct < 0 ? 'green' : 'neutral'}
+                      />
+                    )}
+                  </View>
+                </View>
+              ))}
+            </Card>
+          </>
+        )}
+
+        {spending.savingsOpportunities.length > 0 && (
+          <>
+            <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+              ESTIMATED SAVINGS OPPORTUNITIES
+            </Text>
+            <Card style={styles.group}>
+              {spending.savingsOpportunities.map((opp, i) => (
+                <View
+                  key={opp.normalizedName}
+                  style={[styles.row, i > 0 && styles.rowBorder, { borderTopColor: theme.border }]}>
+                  <View style={styles.rowText}>
+                    <Text style={[styles.rowTitle, { color: theme.text }]}>{opp.itemName}</Text>
+                    <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                      {opp.cheaperStore} ({formatMinorCurrency(opp.cheaperCents, opp.currency)}{' '}
+                      {opp.basisLabel}) vs {opp.pricierStore} (
+                      {formatMinorCurrency(opp.pricierCents, opp.currency)})
+                    </Text>
+                  </View>
+                  <Badge
+                    label={`-${formatMinorCurrency(opp.savingsCents, opp.currency)}`}
+                    tone="green"
+                  />
+                </View>
+              ))}
+            </Card>
+          </>
         )}
 
         {consumed.length > 0 && (
@@ -342,5 +610,41 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
     backgroundColor: Brand.green500,
+  },
+  spendSummaryCard: { padding: Spacing.three, gap: Spacing.two },
+  spendSummaryRow: { flexDirection: 'row', alignItems: 'center' },
+  spendStat: { flex: 1, alignItems: 'center', gap: 2 },
+  spendDivider: { width: StyleSheet.hairlineWidth, height: 34 },
+  spendLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
+  spendAmount: { fontSize: 22, fontWeight: '800' },
+  spendActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  spendDisclaimer: { fontSize: 11.5, fontStyle: 'italic', flex: 1 },
+  logPriceBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Brand.green100,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.pill,
+  },
+  logPriceBtnText: { fontSize: 12, fontWeight: '700', color: Brand.green700 },
+  manualForm: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: Spacing.two,
+    gap: 8,
+  },
+  manualRow: { flexDirection: 'row', gap: 8 },
+  manualInput: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13.5,
   },
 });

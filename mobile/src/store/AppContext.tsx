@@ -86,6 +86,7 @@ import {
   capSnapshots,
 } from '@/domain/predictions';
 import { syncNotifications } from '@/lib/notifications';
+import { toMinorUnits } from '@/domain/priceIntelligence';
 import { detectionsToDrafts } from '@/domain/scan';
 import {
   adjustListQuantity,
@@ -218,6 +219,10 @@ type Action =
         unitPrice?: number;
       }[];
       allowDuplicate?: boolean;
+    }
+  | {
+      type: 'price/record';
+      entry: PriceHistoryEntry;
     };
 
 /**
@@ -627,6 +632,9 @@ function reducer(state: AppState, action: Action): AppState {
           normalizedName: normalizeIngredient(item.name),
           category: item.category,
           unitPrice: item.unitPrice!,
+          pricePaidCents: toMinorUnits(item.unitPrice! * Math.max(1, item.quantity)),
+          quantity: Math.max(1, item.quantity),
+          unit: 'item' as const,
           currency: action.currency,
           storeId: action.storeId,
           storeName: action.storeName?.trim() || undefined,
@@ -654,6 +662,11 @@ function reducer(state: AppState, action: Action): AppState {
         importedReceiptFingerprints,
       };
     }
+    case 'price/record':
+      return {
+        ...state,
+        priceHistory: [...(state.priceHistory ?? []), action.entry],
+      };
     default:
       return state;
   }
@@ -785,6 +798,21 @@ export interface AppStore {
     }[];
     allowDuplicate?: boolean;
   }) => { imported: boolean; duplicateReason?: string; addedCount: number };
+  /** Records a manually entered purchase price locally for historical price intelligence. */
+  recordManualPrice: (params: {
+    itemName: string;
+    brand?: string;
+    category: InventoryItem['category'];
+    storeId?: string;
+    storeName?: string;
+    pricePaidCents: number;
+    discountCents?: number;
+    quantity?: number;
+    packageSize?: number;
+    unit?: PriceHistoryEntry['unit'];
+    currency?: ReceiptCurrency;
+    recordedAt?: string;
+  }) => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -1359,6 +1387,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
 
         return { imported: true, addedCount: cleanItems.length };
+      },
+      recordManualPrice: (params) => {
+        const cleanName = params.itemName.trim();
+        if (!cleanName || params.pricePaidCents <= 0) return;
+        const qty = Math.max(1, params.quantity ?? 1);
+        const netCents = Math.max(0, params.pricePaidCents - (params.discountCents ?? 0));
+        dispatch({
+          type: 'price/record',
+          entry: {
+            id: genId(),
+            itemName: cleanName,
+            normalizedName: normalizeIngredient(cleanName),
+            brand: params.brand?.trim() || undefined,
+            category: params.category,
+            unitPrice: Math.round(netCents / qty) / 100,
+            pricePaidCents: Math.round(params.pricePaidCents),
+            discountCents: params.discountCents ? Math.round(params.discountCents) : undefined,
+            quantity: qty,
+            packageSize: params.packageSize,
+            unit: params.unit ?? 'item',
+            currency: params.currency ?? 'USD',
+            storeId: params.storeId,
+            storeName: params.storeName?.trim() || undefined,
+            recordedAt: params.recordedAt ?? new Date().toISOString(),
+          },
+        });
       },
       resetData: () => dispatch({ type: 'state/resetDemo', state: seedState() }),
     }),
