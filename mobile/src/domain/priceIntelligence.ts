@@ -725,19 +725,24 @@ export function computeSpendingInsights(
     byIngredient.set(key, list);
   }
 
-  // If no itemized priceHistory exists in the window, fall back to trip totals when known.
-  if (entries.length === 0 && trips.length > 0) {
-    for (const t of trips) {
-      if (t.totalSpend === undefined) continue;
-      const cents = toMinorUnits(t.totalSpend);
-      const ts = new Date(t.shoppedAt).getTime();
-      if (ts >= weekCutoff) weeklySpendCents += cents;
-      if (ts >= monthCutoff) monthlySpendCents += cents;
-      const sb = storeMap.get(t.storeName) ?? { cents: 0, count: 0 };
-      sb.cents += cents;
-      sb.count += 1;
-      storeMap.set(t.storeName, sb);
-    }
+  // Include trip totals for checkouts not already itemized in priceHistory (matched by store + day).
+  const itemizedStoreDays = new Set(
+    entries.map(
+      (e) => `${normalizeStoreText(e.storeName ?? '')}|${e.recordedAt.slice(0, 10)}`,
+    ),
+  );
+  for (const t of trips) {
+    if (t.totalSpend === undefined) continue;
+    const tripKey = `${normalizeStoreText(t.storeName)}|${t.shoppedAt.slice(0, 10)}`;
+    if (itemizedStoreDays.has(tripKey)) continue;
+    const cents = toMinorUnits(t.totalSpend);
+    const ts = new Date(t.shoppedAt).getTime();
+    if (ts >= weekCutoff) weeklySpendCents += cents;
+    if (ts >= monthCutoff) monthlySpendCents += cents;
+    const sb = storeMap.get(t.storeName) ?? { cents: 0, count: 0 };
+    sb.cents += cents;
+    sb.count += 1;
+    storeMap.set(t.storeName, sb);
   }
 
   const byStore: SpendBucket[] = [...storeMap.entries()]

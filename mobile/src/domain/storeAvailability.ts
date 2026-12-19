@@ -112,7 +112,8 @@ export function estimateItemAvailabilityAtStore(
   const targetNameNorm = normalizeStoreText(store.name);
 
   const matchesStore = (sId?: string, sName?: string): boolean => {
-    if (store.id && sId && store.id === sId) return true;
+    // When both IDs are present, require exact ID equality so same-name branches stay isolated.
+    if (store.id && sId) return store.id === sId;
     if (sName && normalizeStoreText(sName) === targetNameNorm && targetNameNorm.length > 0) {
       return true;
     }
@@ -354,14 +355,24 @@ export function recommendStoresForShoppingList(
   const priceByStoreId = new Map(
     priceCmp.stores.filter((s) => s.storeId).map((s) => [s.storeId!, s]),
   );
-  const priceByStoreName = new Map(
-    priceCmp.stores.map((s) => [normalizeStoreText(s.storeName), s]),
+  // Name fallback only for price estimates that have no explicit storeId (prevents same-name branch leakage)
+  const priceByUnscopedName = new Map(
+    priceCmp.stores
+      .filter((s) => !s.storeId)
+      .map((s) => [normalizeStoreText(s.storeName), s]),
   );
 
-  // Price competitiveness bounds across stores that have price data
-  const comparableCosts = priceCmp.stores.map((s) => s.estimatedKnownCents / Math.max(1, s.pricedItemCount));
-  const minUnitCost = comparableCosts.length > 0 ? Math.min(...comparableCosts) : 0;
-  const maxUnitCost = comparableCosts.length > 0 ? Math.max(...comparableCosts) : 0;
+  // Per-item lowest observed unit price across all stores so missing expensive items never reward a costlier store
+  const minPriceByItem = new Map<string, number>();
+  for (const s of priceCmp.stores) {
+    for (const [key, est] of Object.entries(s.itemEstimates)) {
+      if (est.weightedUnitCents <= 0) continue;
+      const prev = minPriceByItem.get(key);
+      if (prev === undefined || est.weightedUnitCents < prev) {
+        minPriceByItem.set(key, est.weightedUnitCents);
+      }
+    }
+  }
 
   const tripCountByStore = new Map<string, number>();
   for (const t of trips) {
@@ -393,14 +404,21 @@ export function recommendStoresForShoppingList(
 
     // ── Factor 2: Historical Price Competitiveness (25%) ──
     const priceEst =
-      priceByStoreId.get(store.id) ?? priceByStoreName.get(normalizeStoreText(store.name));
+      priceByStoreId.get(store.id) ?? priceByUnscopedName.get(normalizeStoreText(store.name));
     let priceScore = 0.5; // Neutral when price history is missing
     if (priceEst && priceEst.pricedItemCount > 0) {
-      const avgUnit = priceEst.estimatedKnownCents / priceEst.pricedItemCount;
-      const rawPriceScore =
-        maxUnitCost === minUnitCost
-          ? 0.75
-          : 1 - (avgUnit - minUnitCost) / Math.max(1, maxUnitCost - minUnitCost);
+      // Compare each priced item strictly against the lowest price observed for THAT SAME item
+      let relSum = 0;
+      let relCount = 0;
+      for (const [key, est] of Object.entries(priceEst.itemEstimates)) {
+        if (est.weightedUnitCents <= 0) continue;
+        const best = minPriceByItem.get(key);
+        if (!best || best <= 0) continue;
+        // Ratio in (0, 1]: 1.0 when tied for cheapest on this item, lower when costlier
+        relSum += Math.min(1, best / est.weightedUnitCents);
+        relCount += 1;
+      }
+      const rawPriceScore = relCount > 0 ? relSum / relCount : 0.5;
       // Shrink toward neutral 0.5 when coverage is sparse so incomplete data isn't unfairly favored
       const covRatio = priceEst.coveragePct / 100;
       priceScore = 0.5 * (1 - covRatio) + rawPriceScore * covRatio;

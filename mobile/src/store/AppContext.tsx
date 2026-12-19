@@ -574,7 +574,24 @@ function reducer(state: AppState, action: Action): AppState {
         state.storePrefs?.primaryStoreId === action.id
           ? { ...state.storePrefs, primaryStoreId: undefined }
           : state.storePrefs;
-      return { ...state, savedStores: nextStores, storePrefs: nextPrefs };
+      // Clear deleted storeId references so subsequent trip/availability syncs never hit FK errors.
+      const nextTrips = (state.shoppingTrips ?? []).map((t) =>
+        t.storeId === action.id ? { ...t, storeId: undefined } : t,
+      );
+      const nextPurchases = state.purchases.map((p) =>
+        p.storeId === action.id ? { ...p, storeId: undefined } : p,
+      );
+      const nextAvailability = (state.availabilityObservations ?? []).map((a) =>
+        a.storeId === action.id ? { ...a, storeId: undefined } : a,
+      );
+      return {
+        ...state,
+        savedStores: nextStores,
+        storePrefs: nextPrefs,
+        shoppingTrips: nextTrips,
+        purchases: nextPurchases,
+        availabilityObservations: nextAvailability,
+      };
     }
     case 'stores/setPrimary': {
       const primaryId = action.id ?? undefined;
@@ -1039,14 +1056,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const remote = await loadRemoteState();
         if (cancelled) return;
-        // Preserve any saved-store edits made while offline before this load.
+        // Preserve saved-store, trip, availability, and substitution edits made while offline.
         const mergedStores = mergeOfflineSavedStores(
           remote.savedStores,
           cached?.savedStores ?? [],
         );
+        const remoteTripIds = new Set(remote.shoppingTrips.map((t) => t.id));
+        const mergedTrips = [
+          ...remote.shoppingTrips,
+          ...(cached?.shoppingTrips ?? []).filter((t) => !remoteTripIds.has(t.id)),
+        ];
+        const remoteAvailIds = new Set((remote.availabilityObservations ?? []).map((a) => a.id));
+        const mergedAvailability = [
+          ...(remote.availabilityObservations ?? []),
+          ...(cached?.availabilityObservations ?? []).filter((a) => !remoteAvailIds.has(a.id)),
+        ];
+        const remoteSubKeys = new Set(
+          (remote.substitutionFeedback ?? []).map(
+            (f) => `${f.originalNormalized}|${f.replacementNormalized}`,
+          ),
+        );
+        const mergedSubFeedback = [
+          ...(remote.substitutionFeedback ?? []),
+          ...(cached?.substitutionFeedback ?? []).filter(
+            (f) => !remoteSubKeys.has(`${f.originalNormalized}|${f.replacementNormalized}`),
+          ),
+        ];
         dispatch({
           type: 'state/hydrate',
-          state: { ...remote, savedStores: mergedStores },
+          state: {
+            ...remote,
+            savedStores: mergedStores,
+            shoppingTrips: mergedTrips,
+            availabilityObservations: mergedAvailability,
+            substitutionFeedback: mergedSubFeedback,
+          },
         });
         remoteIds.current = remoteIdsFromState(remote);
         synced.current = true;
@@ -1520,9 +1564,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
 
         const batchId = newBatchId();
-        const shoppedAt = params.transactionDate
-          ? new Date(`${params.transactionDate}T12:00:00.000Z`).toISOString()
-          : new Date().toISOString();
+        let shoppedAt = new Date().toISOString();
+        if (params.transactionDate?.trim()) {
+          const raw = params.transactionDate.trim();
+          const mIso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+          if (mIso) {
+            const y = Number(mIso[1]);
+            const mo = Number(mIso[2]);
+            const d = Number(mIso[3]);
+            const dt = new Date(Date.UTC(y, mo - 1, d, 12, 0, 0));
+            // Verify calendar date did not roll over (e.g. 2026-02-30 -> March)
+            if (
+              dt.getUTCFullYear() === y &&
+              dt.getUTCMonth() === mo - 1 &&
+              dt.getUTCDate() === d
+            ) {
+              shoppedAt = dt.toISOString();
+            }
+          } else {
+            const parsed = new Date(raw);
+            if (!Number.isNaN(parsed.getTime())) {
+              shoppedAt = parsed.toISOString();
+            }
+          }
+        }
+
+        // Deduplicate case-insensitive product names within the same receipt batch
+        // so Postgres unique (batch_id, lower(name)) never rolls back the batch.
+        const mergedByLower = new Map<string, (typeof cleanItems)[number]>();
+        for (const item of cleanItems) {
+          const k = item.name.trim().toLowerCase();
+          const prev = mergedByLower.get(k);
+          if (prev) {
+            mergedByLower.set(k, {
+              ...prev,
+              quantity: prev.quantity + item.quantity,
+            });
+          } else {
+            mergedByLower.set(k, { ...item, name: item.name.trim() });
+          }
+        }
+        const dedupedItems = [...mergedByLower.values()];
 
         dispatch({
           type: 'receipt/import',
@@ -1533,7 +1615,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           shoppedAt,
           totalSpend: params.totalSpend,
           currency: params.currency,
-          items: cleanItems,
+          items: dedupedItems,
           allowDuplicate: params.allowDuplicate,
         });
 
