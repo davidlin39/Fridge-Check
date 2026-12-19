@@ -314,14 +314,14 @@ export default function ListScreen() {
             )}
           </View>
 
-          {basketComparison.cheapestStore && (
+          {(basketComparison.recommendedStore ?? basketComparison.cheapestStore) && (
             <Text style={[styles.priceSub, { color: theme.textSecondary }]}>
-              Cheapest historically observed:{' '}
+              Top pick ({state.storePrefs?.optimizationStrategy ?? 'balanced'}):{' '}
               <Text style={{ fontWeight: '700', color: theme.text }}>
-                {basketComparison.cheapestStore.storeName}
+                {(basketComparison.recommendedStore ?? basketComparison.cheapestStore)!.storeName}
               </Text>
               {basketComparison.isPartialComparison
-                ? ` · Partial comparison (${basketComparison.cheapestStore.coveragePct}% priced)`
+                ? ` · Partial comparison (${(basketComparison.recommendedStore ?? basketComparison.cheapestStore)!.coveragePct}% priced)`
                 : ' · Complete basket'}
             </Text>
           )}

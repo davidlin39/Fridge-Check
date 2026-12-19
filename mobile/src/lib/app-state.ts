@@ -113,5 +113,7 @@ export function preserveSavedStoresOnReset(current: AppState, seed: AppState): A
     receiptAbbrevMap: current.receiptAbbrevMap ?? {},
     priceHistory: current.priceHistory ?? [],
     importedReceiptFingerprints: current.importedReceiptFingerprints ?? [],
+    substitutionFeedback: current.substitutionFeedback ?? [],
+    availabilityObservations: current.availabilityObservations ?? [],
   };
 }

@@ -134,9 +134,11 @@ export function dedupeShoppingTrips(
   return out;
 }
 
-/** Matches a shopping trip to a candidate store by storeId or normalized name. */
+/** Matches a shopping trip to a candidate store by storeId (strict when both IDs exist) or normalized name. */
 function tripMatchesStore(trip: ShoppingTrip, store: StoreScoreCandidate): boolean {
-  if (trip.storeId && trip.storeId === store.id) return true;
+  if (trip.storeId && store.id) {
+    return trip.storeId === store.id;
+  }
   const a = normalizeStoreText(trip.storeName);
   const b = normalizeStoreText(store.name);
   return Boolean(a && b && a === b);

@@ -110,13 +110,14 @@ export async function requestWebCurrentLocation(
     };
 
     // Guard against browsers that neither invoke success nor error when a prompt is dismissed.
+    // Give generous headroom beyond timeoutMs so permission-prompt time does not trigger a false timeout.
     const guardTimer = setTimeout(() => {
       finish({
         status: 'unavailable',
         message:
           'Location request timed out. Check your browser location prompt and macOS Location Services, or add a store manually.',
       });
-    }, timeoutMs + 1_500);
+    }, Math.max(timeoutMs + 1_500, 60_000));
 
     try {
       geolocation.getCurrentPosition(
