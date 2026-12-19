@@ -6,6 +6,8 @@ import { useState } from 'react';
 
 import { Card } from '@/components/ui/card';
 import { Brand, Spacing } from '@/constants/theme';
+import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
+import { DISTANCE_OPTIONS_MILES } from '@/domain/stores';
 import { alertDialog, confirmDialog } from '@/lib/dialogs';
 import {
   cancelAllNotifications,
@@ -20,7 +22,16 @@ const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 export default function SettingsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { state, resetData, setPredictionPrefs } = useAppStore();
+  const {
+    state,
+    resetData,
+    setPredictionPrefs,
+    setStorePrefs,
+    setPrimaryStore,
+    toggleFavoriteStore,
+    removeSavedStore,
+    clearShoppingHistory,
+  } = useAppStore();
   const { email, displayName, isGuest, signOut, deleteAccount } = useAuth();
   const [reminders, setReminders] = useState(true);
   const [weeklyDigest, setWeeklyDigest] = useState(false);
@@ -28,8 +39,22 @@ export default function SettingsScreen() {
 
   const name = displayName ?? 'Your account';
   const predPrefs = state.predictionPrefs;
+  const storePrefs = state.storePrefs ?? DEFAULT_STORE_PREFS;
+  const savedStores = state.savedStores ?? [];
+  const tripCount = (state.shoppingTrips ?? []).length;
   const setPred = (patch: Partial<typeof predPrefs>) =>
     setPredictionPrefs({ ...predPrefs, ...patch });
+  const setStorePref = (patch: Partial<typeof storePrefs>) =>
+    setStorePrefs({ ...storePrefs, ...patch });
+
+  const confirmClearStoreHistory = async () => {
+    const ok = await confirmDialog(
+      'Clear shopping location history',
+      'This removes your recorded shopping trip history used for store personalization. Your saved stores remain intact.',
+      { confirmLabel: 'Clear history', destructive: true },
+    );
+    if (ok) clearShoppingHistory();
+  };
 
   const toggleNotifications = async (on: boolean) => {
     if (!on) {
@@ -136,6 +161,136 @@ export default function SettingsScreen() {
             value={weeklyDigest}
             onChange={setWeeklyDigest}
           />
+        </Card>
+
+        <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>MY STORES</Text>
+        <Card style={styles.group}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/nearby-stores')}
+            style={styles.row}>
+            <Ionicons name="storefront-outline" size={20} color={Brand.green700} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>Find &amp; add stores</Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                {savedStores.length === 0
+                  ? 'No saved stores yet'
+                  : `${savedStores.length} saved · ${tripCount} recorded trip${tripCount === 1 ? '' : 's'}`}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+          </Pressable>
+
+          {savedStores.map((store) => {
+            const isPrimary = storePrefs.primaryStoreId === store.id;
+            return (
+              <View key={store.id}>
+                <View style={[styles.divider, { backgroundColor: theme.border }]} />
+                <View style={styles.row}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isPrimary
+                        ? `Unset ${store.name} as primary store`
+                        : `Set ${store.name} as primary store`
+                    }
+                    onPress={() => setPrimaryStore(isPrimary ? null : store.id)}
+                    style={styles.storeRowMain}>
+                    <Ionicons
+                      name={isPrimary ? 'checkmark-circle' : 'ellipse-outline'}
+                      size={20}
+                      color={isPrimary ? Brand.green700 : theme.textSecondary}
+                    />
+                    <View style={styles.rowText}>
+                      <Text style={[styles.rowTitle, { color: theme.text }]}>
+                        {store.name}
+                        {isPrimary ? ' (Primary)' : ''}
+                      </Text>
+                      {(store.label || store.address) && (
+                        <Text
+                          style={[styles.rowSub, { color: theme.textSecondary }]}
+                          numberOfLines={1}>
+                          {[store.label, store.address].filter(Boolean).join(' · ')}
+                        </Text>
+                      )}
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      store.favorite ? `Unfavorite ${store.name}` : `Favorite ${store.name}`
+                    }
+                    onPress={() => toggleFavoriteStore(store.id)}
+                    hitSlop={8}>
+                    <Ionicons
+                      name={store.favorite ? 'heart' : 'heart-outline'}
+                      size={18}
+                      color={store.favorite ? Brand.red : theme.textSecondary}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${store.name}`}
+                    onPress={() => removeSavedStore(store.id)}
+                    hitSlop={8}>
+                    <Ionicons name="trash-outline" size={18} color={theme.textSecondary} />
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })}
+
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <ToggleRow
+            icon="sparkles-outline"
+            title="Store personalization"
+            subtitle="Learn preferred stores from shopping trips"
+            value={storePrefs.personalizationEnabled}
+            onChange={(v) => setStorePref({ personalizationEnabled: v })}
+          />
+
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <View style={styles.row}>
+            <Ionicons name="navigate-outline" size={20} color={Brand.green700} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>Maximum travel distance</Text>
+              <View style={styles.dayChips}>
+                {DISTANCE_OPTIONS_MILES.map((miles) => {
+                  const active = storePrefs.maxDistanceMiles === miles;
+                  return (
+                    <Pressable
+                      key={miles}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setStorePref({ maxDistanceMiles: miles })}
+                      style={[styles.distChip, active && styles.dayChipActive]}>
+                      <Text style={[styles.dayChipText, active && styles.dayChipTextActive]}>
+                        {miles} mi
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <Pressable
+            accessibilityRole="button"
+            onPress={confirmClearStoreHistory}
+            style={styles.row}>
+            <Ionicons name="time-outline" size={20} color={Brand.red} />
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: Brand.red }]}>
+                Clear shopping location history
+              </Text>
+              <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
+                {tripCount === 0
+                  ? 'No recorded trips'
+                  : `Remove ${tripCount} recorded shopping trip${tripCount === 1 ? '' : 's'}`}
+              </Text>
+            </View>
+          </Pressable>
         </Card>
 
         <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>PERSONALIZATION</Text>
@@ -529,6 +684,7 @@ const styles = StyleSheet.create({
   },
   dayChips: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
     marginTop: Spacing.two,
   },
@@ -539,6 +695,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Brand.green100,
+  },
+  distChip: {
+    paddingHorizontal: 10,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Brand.green100,
+  },
+  storeRowMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
   },
   dayChipActive: { backgroundColor: Brand.green900 },
   dayChipText: { color: Brand.green900, fontSize: 13, fontWeight: '700' },

@@ -53,6 +53,8 @@ import type {
   PredictionSnapshot,
   Purchase,
   ScanRecord,
+  ShoppingTrip,
+  StorePreferences,
 } from '@/domain/types';
 import {
   applyDeductions,
@@ -93,6 +95,10 @@ import {
   type ListDraft,
 } from '@/domain/shoppingList';
 import {
+  buildShoppingTrip,
+  DEFAULT_STORE_PREFS,
+} from '@/domain/storePreferences';
+import {
   mergeOfflineSavedStores,
   normalizeSavedStoresSelection,
   selectSavedStore,
@@ -119,6 +125,7 @@ import {
   pushCollection,
   pushDietary,
   pushPredictionPrefs,
+  pushStorePrefs,
   recordCookedMeal,
   recordPurchaseBatch,
   remoteIdsFromState,
@@ -182,7 +189,11 @@ type Action =
   | { type: 'stores/select'; id: string }
   | { type: 'stores/favorite'; id: string }
   | { type: 'stores/label'; id: string; label: string }
-  | { type: 'stores/remove'; id: string };
+  | { type: 'stores/remove'; id: string }
+  | { type: 'stores/setPrimary'; id: string | null }
+  | { type: 'trips/add'; trip: ShoppingTrip }
+  | { type: 'trips/clear' }
+  | { type: 'storePrefs/set'; prefs: StorePreferences };
 
 /**
  * Builds an inventory event. `sourceId` defaults to the event id so the
@@ -213,6 +224,8 @@ function reducer(state: AppState, action: Action): AppState {
       return {
         ...action.state,
         savedStores: normalizeSavedStoresSelection(action.state.savedStores ?? []),
+        shoppingTrips: action.state.shoppingTrips ?? [],
+        storePrefs: action.state.storePrefs ?? { ...DEFAULT_STORE_PREFS },
       };
     case 'state/resetDemo':
       return preserveSavedStoresOnReset(state, action.state);
@@ -481,11 +494,35 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         savedStores: setSavedStoreLabel(state.savedStores ?? [], action.id, action.label),
       };
-    case 'stores/remove':
+    case 'stores/remove': {
+      const nextStores = (state.savedStores ?? []).filter((s) => s.id !== action.id);
+      const nextPrefs =
+        state.storePrefs?.primaryStoreId === action.id
+          ? { ...state.storePrefs, primaryStoreId: undefined }
+          : state.storePrefs;
+      return { ...state, savedStores: nextStores, storePrefs: nextPrefs };
+    }
+    case 'stores/setPrimary': {
+      const primaryId = action.id ?? undefined;
       return {
         ...state,
-        savedStores: (state.savedStores ?? []).filter((s) => s.id !== action.id),
+        storePrefs: { ...(state.storePrefs ?? DEFAULT_STORE_PREFS), primaryStoreId: primaryId },
+        savedStores: primaryId
+          ? selectSavedStore(state.savedStores ?? [], primaryId)
+          : state.savedStores ?? [],
       };
+    }
+    case 'trips/add': {
+      const existing = state.shoppingTrips ?? [];
+      if (existing.some((t) => t.batchId === action.trip.batchId || t.id === action.trip.id)) {
+        return state;
+      }
+      return { ...state, shoppingTrips: [action.trip, ...existing] };
+    }
+    case 'trips/clear':
+      return { ...state, shoppingTrips: [] };
+    case 'storePrefs/set':
+      return { ...state, storePrefs: action.prefs };
     default:
       return state;
   }
@@ -513,6 +550,8 @@ const seedState = (): AppState => ({
   },
   predictionSnapshots: [],
   savedStores: [],
+  shoppingTrips: [],
+  storePrefs: { ...DEFAULT_STORE_PREFS },
 });
 
 export interface AppStore {
@@ -537,8 +576,12 @@ export interface AppStore {
   toggleChecked: (id: string) => void;
   adjustListQuantity: (id: string, delta: number) => void;
   removeListItem: (id: string) => void;
-  /** Checks off purchases → moves them into inventory + purchase history. */
-  clearPurchased: () => void;
+  /** Checks off purchases → moves them into inventory + purchase history + optional shopping trip. */
+  clearPurchased: (opts?: {
+    storeId?: string;
+    storeName?: string;
+    totalSpend?: number;
+  }) => void;
   /** Records a confirmed scan and adds its detections to the inventory. */
   confirmDetections: (
     source: ScanRecord['source'],
@@ -590,6 +633,9 @@ export interface AppStore {
   toggleFavoriteStore: (id: string) => void;
   setStoreLabel: (id: string, label: string) => void;
   removeSavedStore: (id: string) => void;
+  setPrimaryStore: (id: string | null) => void;
+  setStorePrefs: (prefs: StorePreferences) => void;
+  clearShoppingHistory: () => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -709,6 +755,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(syncUserId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'stores', state.savedStores, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'trips', state.shoppingTrips, setSyncError);
 
   // Dietary + prediction preferences are single rows, not collections.
   useEffect(() => {
@@ -726,6 +773,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, SYNC_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [syncUserId, state.predictionPrefs]);
+
+  useEffect(() => {
+    if (!syncUserId || !synced.current) return;
+    const timer = setTimeout(() => {
+      pushStorePrefs(syncUserId, state.storePrefs).then((ok) => setSyncError(!ok));
+    }, SYNC_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [syncUserId, state.storePrefs]);
 
   // Live per-ingredient forecasts — pure, local, no API calls.
   const predictions = useMemo(
@@ -851,19 +906,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleChecked: (id) => dispatch({ type: 'list/toggle', id }),
       adjustListQuantity: (id, delta) => dispatch({ type: 'list/adjust', id, delta }),
       removeListItem: (id) => dispatch({ type: 'list/remove', id }),
-      clearPurchased: () => {
+      clearPurchased: (opts) => {
         const checked = state.shoppingList.filter((i) => i.checked);
         if (!checked.length || !userId) return;
         const batchId = newBatchId();
+        const now = new Date().toISOString();
+        const tripId = opts?.storeName ? genId() : undefined;
         const purchases: Purchase[] = checked.map((it) => ({
           id: genId(),
           name: it.name,
           category: it.category,
           quantity: it.quantity,
           batchId,
-          purchasedAt: new Date().toISOString(),
+          storeId: opts?.storeId,
+          shoppingTripId: tripId,
+          purchasedAt: now,
         }));
         dispatch({ type: 'list/clearChecked', purchases });
+        if (tripId && opts?.storeName) {
+          dispatch({
+            type: 'trips/add',
+            trip: buildShoppingTrip({
+              id: tripId,
+              userId,
+              batchId,
+              storeId: opts.storeId,
+              storeName: opts.storeName,
+              items: checked.map((it) => ({
+                name: it.name,
+                category: it.category,
+                quantity: it.quantity,
+              })),
+              totalSpend: opts.totalSpend,
+              shoppedAt: now,
+            }),
+          });
+        }
         if (isGuest) return;
         // Transactional + idempotent server-side; the replay effects reconcile
         // inventory/list afterwards regardless of outcome.
@@ -1040,6 +1118,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleFavoriteStore: (id) => dispatch({ type: 'stores/favorite', id }),
       setStoreLabel: (id, label) => dispatch({ type: 'stores/label', id, label }),
       removeSavedStore: (id) => dispatch({ type: 'stores/remove', id }),
+      setPrimaryStore: (id) => dispatch({ type: 'stores/setPrimary', id }),
+      setStorePrefs: (prefs) => dispatch({ type: 'storePrefs/set', prefs }),
+      clearShoppingHistory: () => dispatch({ type: 'trips/clear' }),
       resetData: () => dispatch({ type: 'state/resetDemo', state: seedState() }),
     }),
     [state, userId, isGuest, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
@@ -1071,7 +1152,8 @@ function useCollectionSync(
     | 'consumptions'
     | 'events'
     | 'snapshots'
-    | 'stores',
+    | 'stores'
+    | 'trips',
   items: { id: string }[],
   setSyncError: (v: boolean) => void,
 ) {

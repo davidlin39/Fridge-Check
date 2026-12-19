@@ -21,10 +21,13 @@ import {
   DEFAULT_DISTANCE_MILES,
   DISTANCE_OPTIONS_MILES,
   formatDistanceMiles,
-  haversineMiles,
   isSameStore,
   normalizeStoreText,
 } from '@/domain/stores';
+import {
+  rankStores,
+  tripsFromPurchases,
+} from '@/domain/storePreferences';
 import type {
   Coordinates,
   DiscoveredStore,
@@ -53,7 +56,9 @@ export default function NearbyStoresScreen() {
   } = useAppStore();
 
   const [query, setQuery] = useState('');
-  const [distanceMiles, setDistanceMiles] = useState<StoreDistanceMiles>(DEFAULT_DISTANCE_MILES);
+  const [distanceMiles, setDistanceMiles] = useState<StoreDistanceMiles>(
+    state.storePrefs?.maxDistanceMiles ?? DEFAULT_DISTANCE_MILES,
+  );
   const [origin, setOrigin] = useState<Coordinates | null>(null);
   const [locating, setLocating] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -76,6 +81,11 @@ export default function NearbyStoresScreen() {
   const [labelDraft, setLabelDraft] = useState('');
 
   const savedStores = useMemo(() => state.savedStores ?? [], [state.savedStores]);
+  const allTrips = useMemo(() => {
+    const explicit = state.shoppingTrips ?? [];
+    const derived = tripsFromPurchases(state.purchases ?? [], savedStores, explicit);
+    return [...explicit, ...derived];
+  }, [state.shoppingTrips, state.purchases, savedStores]);
 
   const runNearbySearch = async (
     coords: Coordinates,
@@ -157,7 +167,7 @@ export default function NearbyStoresScreen() {
   const matchingSaved = (store: DiscoveredStore): SavedStore | undefined =>
     savedStores.find((s) => isSameStore(s, store));
 
-  const filteredSaved = useMemo(() => {
+  const rankedSaved = useMemo(() => {
     const q = normalizeStoreText(query);
     const list = q
       ? savedStores.filter((s) => {
@@ -166,18 +176,30 @@ export default function NearbyStoresScreen() {
         })
       : savedStores;
 
-    return [...list].sort((a, b) => {
-      if (a.selected !== b.selected) return a.selected ? -1 : 1;
-      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
-      return a.name.localeCompare(b.name);
+    return rankStores(list, allTrips, {
+      origin,
+      prefs: state.storePrefs,
     });
-  }, [savedStores, query]);
+  }, [savedStores, query, allTrips, origin, state.storePrefs]);
 
-  const savedDistance = (s: SavedStore): number | null => {
-    if (!origin || s.latitude === undefined || s.longitude === undefined) return null;
-    const d = haversineMiles(origin, { latitude: s.latitude, longitude: s.longitude });
-    return Number.isFinite(d) ? d : null;
-  };
+  const rankedNearby = useMemo(
+    () =>
+      rankStores(
+        nearby.map((s) => {
+          const saved = savedStores.find((sv) => isSameStore(sv, s));
+          return {
+            ...s,
+            favorite: Boolean(saved?.favorite),
+            selected: Boolean(saved?.selected),
+            id: saved?.id ?? s.id,
+            _raw: s,
+          };
+        }),
+        allTrips,
+        { origin, prefs: state.storePrefs },
+      ),
+    [nearby, savedStores, allTrips, origin, state.storePrefs],
+  );
 
   const handleToggleFavoriteDiscovered = (store: DiscoveredStore) => {
     const existing = matchingSaved(store);
@@ -438,12 +460,13 @@ export default function NearbyStoresScreen() {
         )}
 
         {/* Nearby search results */}
-        {hasSearchedNearby && !searching && nearby.length > 0 && (
+        {hasSearchedNearby && !searching && rankedNearby.length > 0 && (
           <View style={styles.section}>
             <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
-              NEARBY GROCERY STORES ({nearby.length})
+              NEARBY GROCERY STORES ({rankedNearby.length})
             </Text>
-            {nearby.map((store) => {
+            {rankedNearby.map(({ store: entry, breakdown }) => {
+              const store = entry._raw;
               const saved = matchingSaved(store);
               const isFav = Boolean(saved?.favorite);
               const isSel = Boolean(saved?.selected);
@@ -461,7 +484,8 @@ export default function NearbyStoresScreen() {
                         <Text style={[styles.storeName, { color: theme.text }]} numberOfLines={2}>
                           {store.name}
                         </Text>
-                        {isSel && <Badge label="Selected" tone="green" />}
+                        {breakdown.isPrimary && <Badge label="Primary" tone="green" />}
+                        {isSel && !breakdown.isPrimary && <Badge label="Selected" tone="green" />}
                       </View>
                       <View style={styles.storeMetaRow}>
                         {distText !== '' && <Badge label={distText} tone="neutral" />}
@@ -475,6 +499,11 @@ export default function NearbyStoresScreen() {
                           {store.address}
                         </Text>
                       )}
+                      {breakdown.explanations.map((line) => (
+                        <Text key={line} style={styles.explanationText}>
+                          {line}
+                        </Text>
+                      ))}
                     </View>
                     <Pressable
                       accessibilityRole="button"
@@ -517,10 +546,10 @@ export default function NearbyStoresScreen() {
         {/* Saved & Favorite Stores */}
         <View style={styles.section}>
           <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
-            SAVED &amp; FAVORITE STORES ({filteredSaved.length})
+            SAVED &amp; FAVORITE STORES ({rankedSaved.length})
           </Text>
 
-          {filteredSaved.length === 0 ? (
+          {rankedSaved.length === 0 ? (
             <Card style={styles.emptyCard}>
               <Ionicons name="storefront-outline" size={30} color={theme.textSecondary} />
               <Text style={[styles.emptyTitle, { color: theme.text }]}>
@@ -532,8 +561,8 @@ export default function NearbyStoresScreen() {
               </Text>
             </Card>
           ) : (
-            filteredSaved.map((store) => {
-              const distText = formatDistanceMiles(savedDistance(store));
+            rankedSaved.map(({ store, breakdown }) => {
+              const distText = formatDistanceMiles(breakdown.distanceMiles);
               const isEditingLabel = editingLabelId === store.id;
               return (
                 <Card
@@ -548,7 +577,10 @@ export default function NearbyStoresScreen() {
                         <Text style={[styles.storeName, { color: theme.text }]} numberOfLines={2}>
                           {store.name}
                         </Text>
-                        {store.selected && <Badge label="Selected" tone="green" />}
+                        {breakdown.isPrimary && <Badge label="Primary" tone="green" />}
+                        {store.selected && !breakdown.isPrimary && (
+                          <Badge label="Selected" tone="green" />
+                        )}
                       </View>
                       <View style={styles.storeMetaRow}>
                         {store.label && <Badge label={store.label} tone="amber" />}
@@ -563,6 +595,11 @@ export default function NearbyStoresScreen() {
                           {store.address}
                         </Text>
                       )}
+                      {breakdown.explanations.map((line) => (
+                        <Text key={line} style={styles.explanationText}>
+                          {line}
+                        </Text>
+                      ))}
                     </View>
                     <View style={styles.topRightIcons}>
                       <Pressable
@@ -825,6 +862,12 @@ const styles = StyleSheet.create({
   storeAddress: {
     fontSize: 13,
     lineHeight: 18,
+  },
+  explanationText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Brand.green700,
+    lineHeight: 17,
   },
   topRightIcons: {
     flexDirection: 'row',

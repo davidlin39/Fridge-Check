@@ -128,6 +128,10 @@ export interface Purchase {
   quantity: number;
   /** Groups purchases made in one checkout — the idempotency key for sync. */
   batchId?: string;
+  /** Optional saved store visited for this purchase. */
+  storeId?: string;
+  /** Optional shopping trip record linking this checkout batch. */
+  shoppingTripId?: string;
   purchasedAt: string;
 }
 
@@ -281,4 +285,32 @@ export interface SavedStore {
   selected: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ShoppingTripItem {
+  name: string;
+  category: Category;
+  quantity: number;
+}
+
+export interface ShoppingTrip {
+  id: string;
+  /** Optional owner user ID for strict multi-user isolation checks. */
+  userId?: string;
+  /** Checkout batch id — deduplicates retried/duplicate transactions. */
+  batchId: string;
+  /** Linked SavedStore id when the user selected a saved store. */
+  storeId?: string;
+  storeName: string;
+  shoppedAt: string;
+  items: ShoppingTripItem[];
+  itemCount: number;
+  /** Optional total spending in the user's currency when entered. */
+  totalSpend?: number;
+}
+
+export interface StorePreferences {
+  primaryStoreId?: string;
+  personalizationEnabled: boolean;
+  maxDistanceMiles: StoreDistanceMiles;
 }
