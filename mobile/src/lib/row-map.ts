@@ -7,6 +7,8 @@ import { defaultLocationFor } from '@/domain/categories';
 import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
 import type { AppState } from '@/lib/app-state';
 import type {
+  AvailabilityObservation,
+  AvailabilityStatus,
   Category,
   DietaryPrefs,
   IngredientPreference,
@@ -372,6 +374,27 @@ export const subFeedbackFromRow = (r: Record<string, unknown>): SubstitutionFeed
   updatedAt: r.updated_at as string,
 });
 
+export const availToRow = (userId: string, a: AvailabilityObservation) => ({
+  id: a.id,
+  user_id: userId,
+  store_id: a.storeId ?? null,
+  store_name: a.storeName,
+  item_name: a.itemName,
+  normalized_name: a.normalizedName,
+  status: a.status,
+  observed_at: a.observedAt,
+});
+
+export const availFromRow = (r: Record<string, unknown>): AvailabilityObservation => ({
+  id: r.id as string,
+  storeId: (r.store_id as string | null) ?? undefined,
+  storeName: r.store_name as string,
+  itemName: r.item_name as string,
+  normalizedName: r.normalized_name as string,
+  status: (r.status as AvailabilityStatus) ?? 'unknown',
+  observedAt: r.observed_at as string,
+});
+
 /** The set of row ids believed to exist remotely, per collection. */
 export interface RemoteIds {
   inventory: Set<string>;
@@ -387,6 +410,7 @@ export interface RemoteIds {
   stores: Set<string>;
   trips: Set<string>;
   subFeedback: Set<string>;
+  availability: Set<string>;
 }
 
 export const emptyRemoteIds = (): RemoteIds => ({
@@ -403,6 +427,7 @@ export const emptyRemoteIds = (): RemoteIds => ({
   stores: new Set(),
   trips: new Set(),
   subFeedback: new Set(),
+  availability: new Set(),
 });
 
 export function remoteIdsFromState(state: AppState): RemoteIds {
@@ -420,6 +445,7 @@ export function remoteIdsFromState(state: AppState): RemoteIds {
     stores: new Set((state.savedStores ?? []).map((i) => i.id)),
     trips: new Set((state.shoppingTrips ?? []).map((i) => i.id)),
     subFeedback: new Set((state.substitutionFeedback ?? []).map((i) => i.id)),
+    availability: new Set((state.availabilityObservations ?? []).map((i) => i.id)),
   };
 }
 

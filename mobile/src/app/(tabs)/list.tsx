@@ -18,12 +18,22 @@ import {
   formatMinorCurrency,
 } from '@/domain/priceIntelligence';
 import { groupByCategory, namesOnList, toDraft } from '@/domain/shoppingList';
+import {
+  AVAILABILITY_STATUS_LABELS,
+  estimateItemAvailabilityAtStore,
+  recommendStoresForShoppingList,
+} from '@/domain/storeAvailability';
 import { rankStores } from '@/domain/storePreferences';
 import {
   findSubstitutionsForItem,
   type RankedSubstitution,
 } from '@/domain/substitutions';
-import type { Category, ShoppingListItem, ShoppingSource } from '@/domain/types';
+import type {
+  AvailabilityStatus,
+  Category,
+  ShoppingListItem,
+  ShoppingSource,
+} from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppStore } from '@/store/AppContext';
@@ -49,6 +59,7 @@ export default function ListScreen() {
     clearPurchased,
     acceptSubstitution,
     rejectSubstitution,
+    recordAvailabilityObservation,
   } = useAppStore();
 
   const [done, setDone] = useState(false);
@@ -136,6 +147,43 @@ export default function ListScreen() {
       }),
     [state.shoppingList, state.priceHistory, state.savedStores, state.storePrefs],
   );
+
+  const tripRec = useMemo(
+    () =>
+      recommendStoresForShoppingList(state.shoppingList, {
+        savedStores: state.savedStores ?? [],
+        observations: state.availabilityObservations ?? [],
+        purchases: state.purchases,
+        priceHistory: state.priceHistory ?? [],
+        shoppingTrips: state.shoppingTrips ?? [],
+        storePrefs: state.storePrefs,
+        mealPlans: state.mealPlans,
+        dietary: state.dietary,
+        substitutionFeedback: state.substitutionFeedback ?? [],
+      }),
+    [
+      state.shoppingList,
+      state.savedStores,
+      state.availabilityObservations,
+      state.purchases,
+      state.priceHistory,
+      state.shoppingTrips,
+      state.storePrefs,
+      state.mealPlans,
+      state.dietary,
+      state.substitutionFeedback,
+    ],
+  );
+
+  const altItemAvailability = useMemo(() => {
+    if (!altTarget || !selectedStore) return null;
+    return estimateItemAvailabilityAtStore(
+      altTarget.name,
+      selectedStore,
+      state.availabilityObservations ?? [],
+      state.purchases,
+    );
+  }, [altTarget, selectedStore, state.availabilityObservations, state.purchases]);
 
   const openCheckout = () => {
     setTripStoreId(selectedStore?.id ?? null);
@@ -314,6 +362,68 @@ export default function ListScreen() {
         </Card>
       )}
 
+      {tripRec.recommendedStore && (
+        <Card style={styles.priceCard}>
+          <View style={styles.priceHeader}>
+            <View style={styles.priceTitleRow}>
+              <Ionicons name="storefront-outline" size={16} color={Brand.green700} />
+              <Text style={[styles.priceTitle, { color: theme.text }]}>
+                Recommended store: {tripRec.recommendedStore.store.name}
+              </Text>
+            </View>
+            <Badge
+              label={`${Math.round(tripRec.recommendedStore.score * 100)}% fit`}
+              tone="green"
+            />
+          </View>
+
+          <Text style={[styles.priceSub, { color: theme.textSecondary }]}>
+            {tripRec.recommendedStore.reason}
+          </Text>
+
+          <View style={styles.altBadgesRow}>
+            <Badge
+              label={`${tripRec.recommendedStore.historicallyAvailableItems.length} historically found`}
+              tone="green"
+            />
+            {tripRec.recommendedStore.uncertainAvailabilityItems.length > 0 && (
+              <Badge
+                label={`${tripRec.recommendedStore.uncertainAvailabilityItems.length} uncertain`}
+                tone="amber"
+              />
+            )}
+            {tripRec.recommendedStore.estimatedBasketCents !== undefined && (
+              <Badge
+                label={`Est. ${formatMinorCurrency(tripRec.recommendedStore.estimatedBasketCents, tripRec.recommendedStore.priceCurrency)} (${tripRec.recommendedStore.priceCoveragePct}% priced)`}
+                tone="neutral"
+              />
+            )}
+          </View>
+
+          {tripRec.recommendedStore.suggestedSubstitutions.length > 0 && (
+            <Text style={[styles.priceStoreMeta, { color: theme.textSecondary }]}>
+              Suggested swaps:{' '}
+              {tripRec.recommendedStore.suggestedSubstitutions
+                .map((s) => `${s.forItem} → ${s.replacement}`)
+                .join(' · ')}
+            </Text>
+          )}
+
+          {tripRec.alternativeStores.length > 0 && (
+            <Text style={[styles.priceStoreMeta, { color: theme.textSecondary }]}>
+              Alternatives:{' '}
+              {tripRec.alternativeStores
+                .map((a) => `${a.store.name} (${Math.round(a.score * 100)}%)`)
+                .join(' · ')}
+            </Text>
+          )}
+
+          <Text style={[styles.priceDisclaimer, { color: theme.textSecondary }]}>
+            {tripRec.disclaimer}
+          </Text>
+        </Card>
+      )}
+
       {total === 0 ? (
         <Card style={styles.empty}>
           <Ionicons name="cart-outline" size={36} color={theme.textSecondary} />
@@ -482,6 +592,58 @@ export default function ListScreen() {
             </View>
 
             <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 10 }}>
+              {altTarget && selectedStore && (
+                <View style={[styles.altCard, { borderColor: theme.border }]}>
+                  <View style={styles.altTopRow}>
+                    <Text style={[styles.altMeta, { color: theme.text }]}>
+                      Availability at {selectedStore.name}
+                    </Text>
+                    {altItemAvailability && (
+                      <Badge
+                        label={altItemAvailability.label}
+                        tone={
+                          altItemAvailability.label === 'Frequently found here' ||
+                          altItemAvailability.label === 'Previously purchased here'
+                            ? 'green'
+                            : altItemAvailability.label === 'Recently reported unavailable'
+                              ? 'amber'
+                              : 'neutral'
+                        }
+                      />
+                    )}
+                  </View>
+                  <View style={styles.modalChips}>
+                    {(
+                      [
+                        'purchased',
+                        'available_not_purchased',
+                        'out_of_stock',
+                        'could_not_find',
+                        'skipped',
+                        'unknown',
+                      ] as AvailabilityStatus[]
+                    ).map((status) => (
+                      <Pressable
+                        key={status}
+                        accessibilityRole="button"
+                        onPress={() =>
+                          recordAvailabilityObservation({
+                            storeId: selectedStore.id,
+                            storeName: selectedStore.name,
+                            itemName: altTarget.name,
+                            status,
+                          })
+                        }
+                        style={[styles.modalChip, { borderColor: theme.border }]}>
+                        <Text style={[styles.modalChipText, { color: theme.text }]}>
+                          {AVAILABILITY_STATUS_LABELS[status]}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              )}
+
               {alternatives.length === 0 ? (
                 <Text style={[styles.modalSub, { color: theme.textSecondary }]}>
                   No offline alternatives matched this item under your current dietary preferences.

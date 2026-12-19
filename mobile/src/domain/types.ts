@@ -503,3 +503,30 @@ export interface SubstitutionFeedback {
   lastDecision: 'accepted' | 'rejected';
   updatedAt: string;
 }
+
+// ── Historical store availability & trip recommendations ───────────────
+
+export type AvailabilityStatus =
+  | 'purchased'
+  | 'available_not_purchased'
+  | 'out_of_stock'
+  | 'could_not_find'
+  | 'skipped'
+  | 'unknown';
+
+export type AvailabilityLabel =
+  | 'Frequently found here'
+  | 'Previously purchased here'
+  | 'Recently reported unavailable'
+  | 'Limited information'
+  | 'Unknown';
+
+export interface AvailabilityObservation {
+  id: string;
+  storeId?: string;
+  storeName: string;
+  itemName: string;
+  normalizedName: string;
+  status: AvailabilityStatus;
+  observedAt: string;
+}

@@ -14,6 +14,8 @@ import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
 import { normalizeSavedStoresSelection } from '@/domain/stores';
 import type { AppState } from '@/lib/app-state';
 import {
+  availFromRow,
+  availToRow,
   consumptionFromRow,
   consumptionToRow,
   dietaryFromRow,
@@ -78,6 +80,7 @@ export async function loadRemoteState(): Promise<AppState> {
     trips,
     storePrefs,
     subFeedback,
+    availability,
   ] = await Promise.all([
     supabase.from('inventory_items').select('*').order('added_at'),
     supabase.from('shopping_list_items').select('*').order('added_at'),
@@ -95,6 +98,10 @@ export async function loadRemoteState(): Promise<AppState> {
     supabase.from('shopping_trips').select('*').order('shopped_at', { ascending: false }),
     supabase.from('store_preferences').select('*').maybeSingle(),
     supabase.from('substitution_feedback').select('*'),
+    supabase
+      .from('store_availability_observations')
+      .select('*')
+      .order('observed_at', { ascending: false }),
   ]);
   const err =
     inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ??
@@ -125,6 +132,9 @@ export async function loadRemoteState(): Promise<AppState> {
     substitutionFeedback: subFeedback.error
       ? []
       : (subFeedback.data ?? []).map(subFeedbackFromRow),
+    availabilityObservations: availability.error
+      ? []
+      : (availability.data ?? []).map(availFromRow),
   };
 }
 
@@ -143,7 +153,8 @@ export type TableName =
   | 'snapshots'
   | 'stores'
   | 'trips'
-  | 'subFeedback';
+  | 'subFeedback'
+  | 'availability';
 
 interface TableSpec {
   table: string;
@@ -189,6 +200,11 @@ const TABLES: Record<TableName, TableSpec> = {
   subFeedback: {
     table: 'substitution_feedback',
     toRow: subFeedbackToRow as TableSpec['toRow'],
+  },
+  availability: {
+    table: 'store_availability_observations',
+    toRow: availToRow as TableSpec['toRow'],
+    appendOnly: true,
   },
 };
 
