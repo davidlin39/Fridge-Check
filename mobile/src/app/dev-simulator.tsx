@@ -16,7 +16,6 @@ import { FoodThumb } from '@/components/food-thumb';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Brand, Spacing } from '@/constants/theme';
-import { UNIT_LABELS } from '@/domain/categories';
 import {
   backtest,
   generateSimulation,
@@ -136,10 +135,10 @@ export default function DevSimulatorScreen() {
                   <Text style={[styles.rowTitle, { color: theme.text }]}>{p.name}</Text>
                   <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
                     {p.currentQty !== null
-                      ? `${p.currentQty} ${UNIT_LABELS[p.unit]} on hand`
+                      ? `${p.currentQty} on hand`
                       : 'quantity unknown'}
                     {p.dailyRate !== null
-                      ? ` · ${p.dailyRate.toFixed(2)} ${UNIT_LABELS[p.unit]}/day`
+                      ? ` · ${p.dailyRate.toFixed(2)}/day`
                       : ''}
                   </Text>
                   <Text style={[styles.rowSub, { color: theme.textSecondary }]}>

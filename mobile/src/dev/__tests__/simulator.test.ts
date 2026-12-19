@@ -77,7 +77,7 @@ describe('generateSimulation', () => {
   it('buys rice in bulk', () => {
     const rice = sim.purchases.filter((p) => ingredientKey(p.name) === 'rice');
     expect(rice.length).toBeGreaterThanOrEqual(1);
-    expect(rice.some((p) => p.unit === 'kg' && p.quantity >= 2)).toBe(true);
+    expect(rice.some((p) => p.quantity >= 2)).toBe(true);
   });
 
   it('includes occasional groceries with sparse history', () => {

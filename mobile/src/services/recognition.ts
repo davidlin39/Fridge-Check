@@ -44,12 +44,12 @@ class MockRecognizer implements Recognizer {
   async detectRecipe(_imageUris: string[]): Promise<ScannedRecipe> {
     await delay(1200);
     const ingredients: MealIngredient[] = [
-      { name: 'Penne Pasta', category: 'pantry', quantity: 1, unit: 'pack' },
-      { name: 'Crushed Tomatoes', category: 'pantry', quantity: 2, unit: 'can' },
-      { name: 'Heavy Cream', category: 'dairy', quantity: 1, unit: 'bottle' },
-      { name: 'Parmesan', category: 'dairy', quantity: 1, unit: 'pack' },
-      { name: 'Garlic', category: 'produce', quantity: 3, unit: 'count' },
-      { name: 'Fresh Basil', category: 'produce', quantity: 1, unit: 'bunch' },
+      { name: 'Penne Pasta', category: 'pantry', quantity: 1 },
+      { name: 'Crushed Tomatoes', category: 'pantry', quantity: 2 },
+      { name: 'Heavy Cream', category: 'dairy', quantity: 1 },
+      { name: 'Parmesan', category: 'dairy', quantity: 1 },
+      { name: 'Garlic', category: 'produce', quantity: 3 },
+      { name: 'Fresh Basil', category: 'produce', quantity: 1 },
     ];
     return {
       meal: {

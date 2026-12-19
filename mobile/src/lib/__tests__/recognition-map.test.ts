@@ -5,14 +5,12 @@ import {
   mapBackendDetections,
   mapBackendRecipe,
   mapCategory,
-  mapUnit,
 } from '@/lib/recognition-map';
 
 const det = (over: Record<string, unknown>) => ({
   name: 'Milk',
   category: 'dairy',
   quantity: 1,
-  unit: 'bottle',
   confidence: 0.9,
   location: 'fridge',
   requires_confirmation: false,
@@ -31,15 +29,6 @@ describe('category mapping', () => {
   });
 });
 
-describe('unit mapping', () => {
-  it('passes through known units and falls back to count', () => {
-    expect(mapUnit('bottle')).toBe('bottle');
-    expect(mapUnit('cup')).toBe('cup');
-    expect(mapUnit('handful')).toBe('count');
-    expect(mapUnit(null)).toBe('count');
-  });
-});
-
 describe('detection mapping', () => {
   it('passes through a clean detection', () => {
     const d = mapBackendDetection(det({}));
@@ -47,14 +36,13 @@ describe('detection mapping', () => {
       name: 'Milk',
       category: 'dairy',
       quantity: 1,
-      unit: 'bottle',
       location: 'fridge',
       requiresConfirmation: false,
     });
   });
 
   it('keeps null quantities and flags them for confirmation', () => {
-    const d = mapBackendDetection(det({ quantity: null, unit: null }));
+    const d = mapBackendDetection(det({ quantity: null }));
     expect(d?.quantity).toBeNull();
     expect(d?.requiresConfirmation).toBe(true);
   });
@@ -87,8 +75,8 @@ describe('recipe mapping', () => {
       servings: null,
       servings_inferred: true,
       ingredients: [
-        { name: 'Tomatoes', quantity: 6, unit: 'count', inferred: false },
-        { name: 'Salt', quantity: null, unit: null, inferred: true },
+        { name: 'Tomatoes', quantity: 6, inferred: false },
+        { name: 'Salt', quantity: null, inferred: true },
       ],
       instructions: ['Boil.', 'Serve.'],
     });

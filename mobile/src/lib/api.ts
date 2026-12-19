@@ -186,7 +186,6 @@ export interface GeneratedRecipePayload {
   ingredients: {
     name: string;
     quantity: number | null;
-    unit: string | null;
     category: string;
     optional: boolean;
   }[];

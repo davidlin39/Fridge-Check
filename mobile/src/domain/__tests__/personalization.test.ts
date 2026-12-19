@@ -26,7 +26,7 @@ function daysAgo(d: number) {
 }
 
 function det(name: string, location: StorageLocation = 'fridge'): DetectedItem {
-  return { name, category: 'dairy', quantity: 1, unit: 'count', confidence: 0.9, location };
+  return { name, category: 'dairy', quantity: 1, confidence: 0.9, location };
 }
 
 function scan(detections: DetectedItem[], daysBack = 1): ScanRecord {
@@ -44,7 +44,6 @@ function purchase(name: string, daysBack: number, batchId = `b-${daysBack}`): Pu
     name,
     category: 'dairy',
     quantity: 1,
-    unit: 'count',
     purchasedAt: daysAgo(daysBack),
     batchId,
   };
@@ -56,7 +55,6 @@ function inv(name: string, overrides: Partial<InventoryItem> = {}): InventoryIte
     name,
     category: 'dairy',
     quantity: 3,
-    unit: 'count',
     lowAt: 1,
     location: 'fridge',
     staple: false,

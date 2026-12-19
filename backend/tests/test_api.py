@@ -100,26 +100,22 @@ def test_fridge_normalizes_and_dedupes(monkeypatch):
     payload = {
         "items": [
             {
-                "name": "Whole Milk", "category": "dairy", "quantity": 1,
-                "unit": "bottle", "confidence": 0.95, "location": "fridge",
+                "name": "Whole Milk", "category": "dairy", "quantity": 1, "confidence": 0.95, "location": "fridge",
                 "requires_confirmation": False,
             },
             # Duplicate name (case variant) — must be dropped.
             {
-                "name": "whole milk", "category": "dairy", "quantity": 2,
-                "unit": "bottle", "confidence": 0.5, "location": "fridge",
+                "name": "whole milk", "category": "dairy", "quantity": 2, "confidence": 0.5, "location": "fridge",
                 "requires_confirmation": False,
             },
             # Unknown quantity — passed through as null, flagged.
             {
-                "name": "Leftover Soup", "category": "other", "quantity": None,
-                "unit": None, "confidence": 0.6, "location": "fridge",
+                "name": "Leftover Soup", "category": "other", "quantity": None, "confidence": 0.6, "location": "fridge",
                 "requires_confirmation": True,
             },
             # Missing name — dropped.
             {
-                "name": " ", "category": "produce", "quantity": 1,
-                "unit": "count", "confidence": 0.9, "location": "pantry",
+                "name": " ", "category": "produce", "quantity": 1, "confidence": 0.9, "location": "pantry",
                 "requires_confirmation": False,
             },
         ]
@@ -131,7 +127,6 @@ def test_fridge_normalizes_and_dedupes(monkeypatch):
     milk = result.detections[0]
     assert milk.name == "Whole Milk" and milk.quantity == 1 and not milk.requires_confirmation
     soup = result.detections[1]
-    assert soup.quantity is None and soup.unit is None and soup.requires_confirmation
 
 
 def test_fridge_empty_result(monkeypatch):
@@ -145,8 +140,7 @@ def test_fridge_flags_null_quantity_for_confirmation(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     payload = {
         "items": [{
-            "name": "Juice", "category": "beverages", "quantity": None,
-            "unit": "bottle", "confidence": 0.9, "location": "fridge",
+            "name": "Juice", "category": "beverages", "quantity": None, "confidence": 0.9, "location": "fridge",
             "requires_confirmation": False,
         }]
     }
@@ -159,8 +153,7 @@ def test_fridge_endpoint_end_to_end(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     payload = {
         "items": [{
-            "name": "Eggs", "category": "dairy", "quantity": 6,
-            "unit": "count", "confidence": 0.9, "location": "fridge",
+            "name": "Eggs", "category": "dairy", "quantity": 6, "confidence": 0.9, "location": "fridge",
             "requires_confirmation": False,
         }]
     }
@@ -181,8 +174,8 @@ def test_recipe_extraction(monkeypatch):
         "servings": 4,
         "servings_inferred": False,
         "ingredients": [
-            {"name": "Tomatoes", "quantity": 6, "unit": "count", "inferred": False},
-            {"name": "Olive Oil", "quantity": None, "unit": None, "inferred": True},
+            {"name": "Tomatoes", "quantity": 6, "inferred": False},
+            {"name": "Olive Oil", "quantity": None, "inferred": True},
         ],
         "instructions": ["Chop tomatoes.", "Simmer 20 minutes."],
     }

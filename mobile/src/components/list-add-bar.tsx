@@ -11,23 +11,16 @@ import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { CategoryIcon } from '@/components/category-icon';
-import { UnitDropdownMenu } from '@/components/ui/unit-select';
-import {
-  CATEGORY_META,
-  CATEGORY_ORDER,
-  UNIT_LABELS,
-} from '@/domain/categories';
+import { CATEGORY_META, CATEGORY_ORDER } from '@/domain/categories';
 import {
   autocomplete,
   inferItemDefaults,
   type ItemSuggestion,
 } from '@/domain/autofill';
 import { toDraft, type ListDraft } from '@/domain/shoppingList';
-import type { Category, Unit } from '@/domain/types';
+import type { Category } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-
-type Menu = 'category' | 'unit';
 
 export function ListAddBar({
   catalog,
@@ -39,10 +32,9 @@ export function ListAddBar({
   const theme = useTheme();
   const [draft, setDraft] = useState('');
   const [category, setCategory] = useState<Category>('other');
-  const [unit, setUnit] = useState<Unit>('count');
   const [quantity, setQuantity] = useState(1);
-  const [picked, setPicked] = useState({ category: false, unit: false, qty: false });
-  const [openMenu, setOpenMenu] = useState<Menu | null>(null);
+  const [picked, setPicked] = useState({ category: false, qty: false });
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
 
   const hasDraft = draft.trim().length > 0;
   const suggestions = useMemo(
@@ -55,37 +47,32 @@ export function ListAddBar({
   );
 
   // Effective values: explicit picks win, otherwise catalog or keyword
-  // inference autofills so "Eggs" or "Pad Thai" land in the right category & unit.
+  // inference autofills so "Eggs" or "Pad Thai" land in the right category.
   const effCategory = picked.category ? category : inferred?.category ?? category;
-  const effUnit = picked.unit ? unit : inferred?.unit ?? unit;
   const effQty = picked.qty ? quantity : inferred?.quantity ?? quantity;
 
   const reset = () => {
     setDraft('');
     setCategory('other');
-    setUnit('count');
     setQuantity(1);
-    setPicked({ category: false, unit: false, qty: false });
-    setOpenMenu(null);
+    setPicked({ category: false, qty: false });
+    setCategoryMenuOpen(false);
   };
 
   const submit = () => {
     const name = draft.trim();
     if (!name) return;
-    onAdd(toDraft(name, effCategory, effQty, effUnit, 'manual', 'Added by you'));
+    onAdd(toDraft(name, effCategory, effQty, 'manual', 'Added by you'));
     reset();
   };
 
   const applySuggestion = (s: ItemSuggestion) => {
     setDraft(s.name);
     setCategory(s.category);
-    setUnit(s.unit);
     setQuantity(s.quantity);
-    setPicked({ category: true, unit: true, qty: true });
-    setOpenMenu(null);
+    setPicked({ category: true, qty: true });
+    setCategoryMenuOpen(false);
   };
-
-  const toggleMenu = (m: Menu) => setOpenMenu((cur) => (cur === m ? null : m));
 
   return (
     <View style={styles.wrap}>
@@ -138,7 +125,7 @@ export function ListAddBar({
               <View style={styles.suggestText}>
                 <Text style={[styles.suggestName, { color: theme.text }]}>{s.name}</Text>
                 <Text style={[styles.suggestMeta, { color: theme.textSecondary }]}>
-                  {CATEGORY_META[s.category].label} · {s.quantity} {UNIT_LABELS[s.unit]}
+                  {CATEGORY_META[s.category].label} · {s.quantity}
                 </Text>
               </View>
               <Ionicons name="arrow-up-outline" size={16} color={theme.textSecondary} />
@@ -152,8 +139,8 @@ export function ListAddBar({
           <View style={styles.controlRow}>
             <DropdownButton
               label={CATEGORY_META[effCategory].label}
-              open={openMenu === 'category'}
-              onPress={() => toggleMenu('category')}
+              open={categoryMenuOpen}
+              onPress={() => setCategoryMenuOpen((open) => !open)}
               accessibilityLabel="Choose category"
             />
             <View style={styles.qtyGroup}>
@@ -179,15 +166,9 @@ export function ListAddBar({
                 <Ionicons name="add" size={14} color={Brand.green700} />
               </Pressable>
             </View>
-            <DropdownButton
-              label={UNIT_LABELS[effUnit]}
-              open={openMenu === 'unit'}
-              onPress={() => toggleMenu('unit')}
-              accessibilityLabel="Choose unit"
-            />
           </View>
 
-          {openMenu === 'category' && (
+          {categoryMenuOpen && (
             <View style={styles.options}>
               {CATEGORY_ORDER.map((c) => (
                 <OptionChip
@@ -197,21 +178,11 @@ export function ListAddBar({
                   onPress={() => {
                     setCategory(c);
                     setPicked((p) => ({ ...p, category: true }));
-                    setOpenMenu(null);
+                    setCategoryMenuOpen(false);
                   }}
                 />
               ))}
             </View>
-          )}
-          {openMenu === 'unit' && (
-            <UnitDropdownMenu
-              value={effUnit}
-              onSelect={(u) => {
-                setUnit(u);
-                setPicked((p) => ({ ...p, unit: true }));
-                setOpenMenu(null);
-              }}
-            />
           )}
         </View>
       )}

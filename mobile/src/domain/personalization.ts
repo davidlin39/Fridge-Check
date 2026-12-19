@@ -33,7 +33,6 @@ import type {
   InventoryItem,
   Purchase,
   ScanRecord,
-  Unit,
 } from './types';
 
 export interface PersonalizationConfig {
@@ -290,7 +289,6 @@ export interface RestockRecommendation {
   key: string;
   name: string;
   category: Category;
-  unit: Unit;
   quantity: number;
   type: RecommendationType;
   /** Human-readable "why" — never a raw score. */
@@ -372,14 +370,13 @@ export function restockRecommendations(
     const manualStaple = Boolean(inv?.staple) || alwaysPref;
 
     const displayName = pref?.displayName ?? inv?.name ?? profile.displayName;
-    const unit = pref?.preferredUnit ?? inv?.unit ?? 'count';
     const baseQty = pref?.preferredQuantity ?? Math.max(1, (inv?.lowAt ?? 1) + 1);
 
     if (inv) {
       if (!(manualStaple || learned)) continue;
       if (inv.quantity <= 0) {
         out.push({
-          key, name: displayName, category: inv.category, unit,
+          key, name: displayName, category: inv.category,
           quantity: baseQty, type: 'out',
           explanation: alwaysPref
             ? 'You always keep this stocked'
@@ -390,7 +387,7 @@ export function restockRecommendations(
         });
       } else if (inv.quantity <= inv.lowAt) {
         out.push({
-          key, name: displayName, category: inv.category, unit,
+          key, name: displayName, category: inv.category,
           quantity: Math.max(1, inv.lowAt + 1 - inv.quantity), type: 'low',
           explanation: alwaysPref
             ? 'You always keep this stocked — running low'
@@ -406,7 +403,7 @@ export function restockRecommendations(
     // No inventory row at all.
     if (manualStaple || learned) {
       out.push({
-        key, name: displayName, category: profile.category, unit,
+        key, name: displayName, category: profile.category,
         quantity: baseQty, type: 'missing',
         explanation: alwaysPref
           ? 'You always keep this stocked — no inventory entry'
@@ -415,7 +412,7 @@ export function restockRecommendations(
       });
     } else if (cls === 'occasional' && profile.observations >= cfg.minObservations) {
       out.push({
-        key, name: displayName, category: profile.category, unit,
+        key, name: displayName, category: profile.category,
         quantity: baseQty, type: 'possible-missing',
         explanation: `${habitLine(profile)} — possibly out, needs confirmation`,
         learned: false, requiresConfirmation: true,
@@ -454,17 +451,17 @@ export function hasSufficientHistory(
 }
 
 /** Common staples offered to new users for manual selection. */
-export const COMMON_STAPLES: { name: string; category: Category; unit: Unit }[] = [
-  { name: 'Eggs', category: 'dairy', unit: 'count' },
-  { name: 'Whole Milk', category: 'dairy', unit: 'bottle' },
-  { name: 'Bread', category: 'bakery', unit: 'pack' },
-  { name: 'Butter', category: 'dairy', unit: 'pack' },
-  { name: 'Chicken Breast', category: 'meat', unit: 'pack' },
-  { name: 'Rice', category: 'pantry', unit: 'pack' },
-  { name: 'Pasta', category: 'pantry', unit: 'pack' },
-  { name: 'Olive Oil', category: 'condiments', unit: 'bottle' },
-  { name: 'Bananas', category: 'produce', unit: 'count' },
-  { name: 'Apples', category: 'produce', unit: 'count' },
-  { name: 'Onions', category: 'produce', unit: 'count' },
-  { name: 'Tomatoes', category: 'produce', unit: 'count' },
+export const COMMON_STAPLES: { name: string; category: Category }[] = [
+  { name: 'Eggs', category: 'dairy' },
+  { name: 'Whole Milk', category: 'dairy' },
+  { name: 'Bread', category: 'bakery' },
+  { name: 'Butter', category: 'dairy' },
+  { name: 'Chicken Breast', category: 'meat' },
+  { name: 'Rice', category: 'pantry' },
+  { name: 'Pasta', category: 'pantry' },
+  { name: 'Olive Oil', category: 'condiments' },
+  { name: 'Bananas', category: 'produce' },
+  { name: 'Apples', category: 'produce' },
+  { name: 'Onions', category: 'produce' },
+  { name: 'Tomatoes', category: 'produce' },
 ];

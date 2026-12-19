@@ -10,7 +10,7 @@ import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { knownItems } from '@/domain/autofill';
-import { CATEGORY_META, CATEGORY_ORDER, UNIT_LABELS } from '@/domain/categories';
+import { CATEGORY_META, CATEGORY_ORDER } from '@/domain/categories';
 import { daysUntilExpiry, normalizeName, stockStatus } from '@/domain/inventory';
 import type {
   Category,
@@ -48,8 +48,17 @@ export default function FridgeScreen() {
   const theme = useTheme();
   const { state, addItem, updateItem, removeItem, adjustItemQuantity, discardItem } = useAppStore();
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<Category | 'all'>('all');
+  const [selectedCategories, setSelectedCategories] = useState<Set<Category>>(() => new Set());
   const [editorOpen, setEditorOpen] = useState(false);
+
+  const toggleCategory = (c: Category) => {
+    setSelectedCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(c)) next.delete(c);
+      else next.add(c);
+      return next;
+    });
+  };
   const [editing, setEditing] = useState<InventoryItem | undefined>(undefined);
 
   const catalog = useMemo(
@@ -68,10 +77,10 @@ export default function FridgeScreen() {
     const q = normalizeName(query);
     return state.inventory.filter(
       (it) =>
-        (category === 'all' || it.category === category) &&
+        (selectedCategories.size === 0 || selectedCategories.has(it.category)) &&
         (q === '' || normalizeName(it.name).includes(q)),
     );
-  }, [state.inventory, query, category]);
+  }, [state.inventory, query, selectedCategories]);
 
   const sections = LOCATION_SECTIONS.map((loc) => ({
     ...loc,
@@ -106,7 +115,9 @@ export default function FridgeScreen() {
             <View style={styles.headerText}>
               <Text style={[styles.title, { color: theme.text }]}>My Fridge</Text>
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                {state.inventory.length} items tracked
+                {selectedCategories.size > 0
+                  ? `${filtered.length} of ${state.inventory.length} items · ${selectedCategories.size} categories`
+                  : `${state.inventory.length} items tracked`}
               </Text>
             </View>
             <Button
@@ -142,13 +153,17 @@ export default function FridgeScreen() {
           </View>
 
           <View style={styles.catRow}>
-            <CatChip label="All" active={category === 'all'} onPress={() => setCategory('all')} />
+            <CatChip
+              label="All"
+              active={selectedCategories.size === 0}
+              onPress={() => setSelectedCategories(new Set())}
+            />
             {CATEGORY_ORDER.map((c) => (
               <CatChip
                 key={c}
                 label={CATEGORY_META[c].label}
-                active={category === c}
-                onPress={() => setCategory(c)}
+                active={selectedCategories.has(c)}
+                onPress={() => toggleCategory(c)}
               />
             ))}
           </View>
@@ -158,11 +173,11 @@ export default function FridgeScreen() {
         <Card style={styles.empty}>
           <Ionicons name="cube-outline" size={36} color={theme.textSecondary} />
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            {query || category !== 'all' ? 'No matches' : 'Nothing here yet'}
+            {query || selectedCategories.size > 0 ? 'No matches' : 'Nothing here yet'}
           </Text>
           <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-            {query || category !== 'all'
-              ? 'Try a different search or category.'
+            {query || selectedCategories.size > 0
+              ? 'Try a different search or category selection.'
               : 'Add items manually or scan your fridge to get started.'}
           </Text>
         </Card>
@@ -276,7 +291,7 @@ function ItemRow({
           </View>
           <View style={styles.metaRow}>
             <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
-              {item.quantity} {UNIT_LABELS[item.unit]}
+              {item.quantity}
             </Text>
             <Badge label={status.label} tone={status.tone} />
             {expiry && (

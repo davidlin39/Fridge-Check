@@ -11,7 +11,7 @@
  * only by an explicit "mark as cooked" confirmation.
  */
 
-import { convertQuantity, displayQty, ingredientKey, matchInventory } from './matching';
+import { displayQty, ingredientKey, matchInventory } from './matching';
 import { daysUntilExpiry } from './inventory';
 import { scaleMeal } from './meals';
 import { normalizeIngredient } from './personalization';
@@ -26,13 +26,46 @@ import type {
   MealPlanEntry,
   MealSlot,
   ShoppingListItem,
-  Unit,
 } from './types';
 import type { ListDraft } from './shoppingList';
 import type { RestockRecommendation } from './personalization';
 
 export const MEAL_SLOTS: MealSlot[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 export const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+export const DEFAULT_SLOT_TIME: Record<MealSlot, string> = {
+  breakfast: '08:00',
+  lunch: '12:30',
+  snack: '15:30',
+  dinner: '19:00',
+};
+
+/** Effective 24-hour "HH:MM" time for a planned meal entry. */
+export function entryTime(entry: Pick<MealPlanEntry, 'slot' | 'time'>): string {
+  return entry.time ?? DEFAULT_SLOT_TIME[entry.slot];
+}
+
+/** Formats 24-hour "HH:MM" into readable 12-hour clock (e.g. "12:30 PM"). */
+export function formatTime12h(hhmm: string): string {
+  const [hRaw, mRaw] = hhmm.split(':');
+  const h = Math.max(0, Math.min(23, Number(hRaw) || 0));
+  const m = Math.max(0, Math.min(59, Number(mRaw) || 0));
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+/** Shifts a 24-hour "HH:MM" time by `deltaMinutes`, clamped within the same day (00:00–23:45). */
+export function shiftTimeMinutes(hhmm: string, deltaMinutes: number): string {
+  const [hRaw, mRaw] = hhmm.split(':');
+  const total = Math.max(
+    0,
+    Math.min(23 * 60 + 45, (Number(hRaw) || 0) * 60 + (Number(mRaw) || 0) + deltaMinutes),
+  );
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 
 // ── week helpers ─────────────────────────────────────────────────────────
 
@@ -75,16 +108,28 @@ export function upsertEntry(
   entry: Omit<MealPlanEntry, 'id'>,
   genId: () => string,
 ): MealPlan {
-  const existing = plan.entries.find((e) => e.day === entry.day && e.slot === entry.slot);
-  if (existing) {
-    return touch({
-      ...plan,
-      entries: plan.entries.map((e) =>
-        e.id === existing.id ? { ...entry, id: e.id, cookedAt: undefined } : e,
-      ),
-    });
+  // Multiple snacks per day are allowed — always append a new snack entry.
+  if (entry.slot !== 'snack') {
+    const existing = plan.entries.find((e) => e.day === entry.day && e.slot === entry.slot);
+    if (existing) {
+      return touch({
+        ...plan,
+        entries: plan.entries.map((e) =>
+          e.id === existing.id
+            ? { ...entry, time: entry.time ?? e.time, id: e.id, cookedAt: undefined }
+            : e,
+        ),
+      });
+    }
   }
   return touch({ ...plan, entries: [...plan.entries, { ...entry, id: genId() }] });
+}
+
+export function setEntryTime(plan: MealPlan, entryId: string, time: string): MealPlan {
+  return touch({
+    ...plan,
+    entries: plan.entries.map((e) => (e.id === entryId ? { ...e, time } : e)),
+  });
 }
 
 export function removeEntry(plan: MealPlan, entryId: string): MealPlan {
@@ -113,9 +158,8 @@ export interface PlanRequirement {
   key: string;
   name: string;
   category: Category;
-  /** Total needed in `unit`. */
+  /** Total needed. */
   quantity: number;
-  unit: Unit;
   /** true when any contribution's quantity couldn't be trusted. */
   uncertain: boolean;
   /** Meal names needing this ingredient — user-visible "why". */
@@ -124,8 +168,6 @@ export interface PlanRequirement {
 
 /**
  * Aggregates ingredient requirements across all (uncooked) plan entries.
- * Same-key requirements in compatible units are summed into the first-seen
- * display unit; incompatible units stay separate rows — never guessed.
  */
 export function planRequirements(plan: MealPlan): PlanRequirement[] {
   const out = new Map<string, PlanRequirement>();
@@ -136,29 +178,16 @@ export function planRequirements(plan: MealPlan): PlanRequirement[] {
       if (ing.optional) continue;
       const key = ingredientKey(ing.name);
       const label = `${entry.meal.name} (${DAY_LABELS[entry.day]} ${entry.slot})`;
-      const existing = [...out.values()].find(
-        (r) => r.key === key && convertQuantity(1, r.unit, ing.unit) !== null,
-      );
-      if (existing) {
-        const q = convertQuantity(ing.quantity, ing.unit, existing.unit);
-        if (q !== null) {
-          existing.quantity += q;
-          if (!existing.contributions.includes(label)) existing.contributions.push(label);
-          continue;
-        }
-      }
-      const rowKey = `${key}:${ing.unit}`;
-      const row = out.get(rowKey);
+      const row = out.get(key);
       if (row) {
         row.quantity += ing.quantity;
         if (!row.contributions.includes(label)) row.contributions.push(label);
       } else {
-        out.set(rowKey, {
+        out.set(key, {
           key,
           name: ing.name,
           category: ing.category,
           quantity: ing.quantity,
-          unit: ing.unit,
           uncertain: Boolean(ing.uncertain),
           contributions: [label],
         });
@@ -188,22 +217,16 @@ export function generatePlanList(
   for (const req of planRequirements(plan)) {
     const matched = matchInventory(inventory, req.name);
     let have = 0;
-    let incompatible = false;
     for (const it of matched) {
-      const q = convertQuantity(it.quantity, it.unit, req.unit);
-      if (q === null) incompatible = true;
-      else have += q;
+      have += it.quantity;
     }
-    const missing = incompatible
-      ? req.quantity // can't prove coverage → suggest the full amount
-      : Math.max(0, req.quantity - have);
+    const missing = Math.max(0, req.quantity - have);
     if (missing <= 0) continue;
     emitted.add(req.key);
     drafts.push({
       name: req.name,
       category: req.category,
       quantity: displayQty(missing),
-      unit: req.unit,
       source: 'meal',
       reason: req.uncertain
         ? `Confirm amount · ${req.contributions.join(', ')}`
@@ -222,7 +245,6 @@ export function generatePlanList(
       name: rec.name,
       category: rec.category,
       quantity: rec.quantity,
-      unit: rec.unit,
       source: 'restock',
       reason: rec.explanation,
     });
@@ -258,15 +280,14 @@ export interface CookPlan {
   /** Per-inventory-item deductions (clamped ≥ 0). */
   deductions: Deduction[];
   /** Ingredients that matched inventory and will be deducted. */
-  willDeduct: { ingredient: MealIngredient; amount: number; unit: Unit; itemName: string }[];
+  willDeduct: { ingredient: MealIngredient; amount: number; itemName: string }[];
   /** Ingredients with no usable inventory match — nothing deducted. */
   skipped: MealIngredient[];
 }
 
 /**
  * Computes inventory deductions for a cooked entry (scaled to its planned
- * servings). Each ingredient deducts from its first matching inventory row
- * in that row's own unit; incompatible units are skipped, never guessed.
+ * servings).
  */
 export function planDeductions(entry: MealPlanEntry, inventory: InventoryItem[]): CookPlan {
   const scaled = scaleMeal(entry.meal, entry.servings);
@@ -281,9 +302,7 @@ export function planDeductions(entry: MealPlanEntry, inventory: InventoryItem[])
     let used = false;
     for (const it of matches) {
       if (remaining <= 0) break;
-      const take = convertQuantity(remaining, ing.unit, it.unit);
-      if (take === null) break; // incompatible units — can't deduct safely
-      const amount = Math.min(take, it.quantity);
+      const amount = Math.min(remaining, it.quantity);
       if (amount <= 0) continue;
       deductions.push({
         itemId: it.id,
@@ -291,8 +310,8 @@ export function planDeductions(entry: MealPlanEntry, inventory: InventoryItem[])
         amount,
         newQuantity: Math.max(0, it.quantity - amount),
       });
-      willDeduct.push({ ingredient: ing, amount, unit: it.unit, itemName: it.name });
-      remaining -= convertQuantity(amount, it.unit, ing.unit) ?? 0;
+      willDeduct.push({ ingredient: ing, amount, itemName: it.name });
+      remaining -= amount;
       used = true;
     }
     if (!used) skipped.push(ing);

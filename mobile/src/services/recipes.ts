@@ -16,7 +16,7 @@ import { MEAL_CATALOG } from '@/domain/meals';
 import { normalizeIngredient } from '@/domain/personalization';
 import type { Meal } from '@/domain/types';
 import { generateMeal, type GenerateMealInput } from '@/lib/api';
-import { mapCategory, mapUnit } from '@/lib/recognition-map';
+import { mapCategory } from '@/lib/recognition-map';
 import { getUserId } from '@/lib/supabase';
 import { GUEST_USER_ID, isGuestSession } from '@/store/AuthContext';
 
@@ -95,11 +95,11 @@ async function generateDemoMeal(input: GenerateMealInput, key: string): Promise<
     source: 'generated',
     cacheKey: key,
     ingredients: [
-      { name: 'Olive Oil', category: 'pantry', quantity: 2, unit: 'tbsp' },
-      { name: 'Garlic', category: 'produce', quantity: 3, unit: 'count' },
-      { name: 'Spinach', category: 'produce', quantity: 1, unit: 'pack' },
-      { name: 'Eggs', category: 'dairy', quantity: 4, unit: 'count' },
-      { name: 'Parmesan', category: 'dairy', quantity: 0.5, unit: 'cup' },
+      { name: 'Olive Oil', category: 'pantry', quantity: 2 },
+      { name: 'Garlic', category: 'produce', quantity: 3 },
+      { name: 'Spinach', category: 'produce', quantity: 1 },
+      { name: 'Eggs', category: 'dairy', quantity: 4 },
+      { name: 'Parmesan', category: 'dairy', quantity: 1 },
     ],
     instructions: [
       'Warm olive oil in a large skillet over medium heat and saute minced garlic for 1 minute.',
@@ -153,7 +153,6 @@ export async function generateRecipe(input: GenerateMealInput): Promise<Meal> {
         name: i.name,
         category: mapCategory(i.category),
         quantity: i.quantity ?? 0,
-        unit: mapUnit(i.unit),
         optional: i.optional,
         uncertain: i.quantity === null,
       })),

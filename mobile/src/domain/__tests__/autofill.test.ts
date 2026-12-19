@@ -20,7 +20,6 @@ const inv = (over: Partial<InventoryItem> = {}): InventoryItem => ({
   name: 'Whole Milk',
   category: 'dairy',
   quantity: 1,
-  unit: 'bottle',
   lowAt: 1,
   location: 'fridge',
   staple: false,
@@ -33,7 +32,6 @@ const purchase = (over: Partial<Purchase> = {}): Purchase => ({
   name: 'Eggs',
   category: 'dairy',
   quantity: 12,
-  unit: 'count',
   purchasedAt: '2026-01-01T00:00:00.000Z',
   ...over,
 });
@@ -43,7 +41,7 @@ const scan = (over: Partial<ScanRecord> = {}): ScanRecord => ({
   createdAt: '2026-01-01T00:00:00.000Z',
   source: 'camera',
   detections: [
-    { name: 'Spinach', category: 'produce', confidence: 0.9, quantity: 1, unit: 'bunch' },
+    { name: 'Spinach', category: 'produce', confidence: 0.9, quantity: 1 },
   ],
   ...over,
 });
@@ -54,7 +52,7 @@ const meal = (over: Partial<Meal> = {}): Meal => ({
   servings: 2,
   prepMinutes: 15,
   ingredients: [
-    { name: 'Tortillas', category: 'bakery', quantity: 1, unit: 'pack' },
+    { name: 'Tortillas', category: 'bakery', quantity: 1 },
   ],
   ...over,
 });
@@ -87,11 +85,10 @@ describe('knownItems', () => {
   it('dedupes across sources and prefers user data over staples', () => {
     const catalog = knownItems({
       ...empty,
-      purchases: [purchase({ name: 'Eggs', unit: 'dozen', quantity: 1 })],
+      purchases: [purchase({ name: 'Eggs', quantity: 1 })],
     });
     const eggs = catalog.filter((s) => s.key === 'egg');
     expect(eggs).toHaveLength(1);
-    expect(eggs[0].unit).toBe('dozen');
     expect(eggs[0].quantity).toBe(1);
     expect(eggs[0].personal).toBe(true);
   });
@@ -108,19 +105,18 @@ describe('knownItems', () => {
   it('fills unset fields from lower-precedence sources', () => {
     const catalog = knownItems({
       ...empty,
-      preferences: [pref({ displayName: 'Eggs', preferredUnit: 'dozen' })],
+      preferences: [pref({ displayName: 'Eggs', preferredQuantity: 12 })],
       purchases: [purchase({ name: 'Eggs', category: 'dairy', quantity: 6 })],
     });
     const eggs = catalog.find((s) => s.key === 'egg');
-    expect(eggs?.unit).toBe('dozen'); // preference wins
+    expect(eggs?.quantity).toBe(12); // preference wins
     expect(eggs?.category).toBe('dairy'); // purchase supplies category
-    expect(eggs?.quantity).toBe(6);
   });
 
   it('collects recipe ingredients and scan detections', () => {
     const catalog = knownItems({ ...empty, savedRecipes: [meal()], scans: [scan()] });
     expect(catalog.find((s) => s.name === 'Tortillas')?.category).toBe('bakery');
-    expect(catalog.find((s) => s.name === 'Spinach')?.unit).toBe('bunch');
+    expect(catalog.find((s) => s.name === 'Spinach')?.category).toBe('produce');
   });
 });
 
@@ -130,7 +126,7 @@ describe('autocomplete', () => {
     inventory: [inv({ name: 'Almond Butter', category: 'pantry' })],
     purchases: [
       purchase({ name: 'Salted Butter', category: 'dairy' }),
-      purchase({ name: 'Bread Crumbs', category: 'bakery', unit: 'pack' }),
+      purchase({ name: 'Bread Crumbs', category: 'bakery' }),
     ],
   });
 
@@ -147,7 +143,6 @@ describe('autocomplete', () => {
   it('ranks personal items above generic staples on a tie', () => {
     const results = autocomplete(catalog, 'bread');
     const idx = (n: string) => results.findIndex((r) => r.name === n);
-    // Both 'Bread Crumbs' (personal) and 'Bread' (staple) prefix-match.
     expect(idx('Bread Crumbs')).toBe(0);
     expect(idx('Bread Crumbs')).toBeLessThan(idx('Bread'));
   });
@@ -169,34 +164,33 @@ describe('inferItemDefaults', () => {
   it('prefers catalog matches over keyword heuristics', () => {
     const catalog = knownItems({
       ...empty,
-      purchases: [purchase({ name: 'Oat Milk', category: 'beverages', unit: 'pack', quantity: 2 })],
+      purchases: [purchase({ name: 'Oat Milk', category: 'beverages', quantity: 2 })],
     });
     expect(inferItemDefaults('Oat Milk', catalog)).toEqual({
       category: 'beverages',
-      unit: 'pack',
       quantity: 2,
     });
   });
 
   it('infers takeout items and leftovers', () => {
-    expect(inferItemDefaults('Pad Thai')).toEqual({ category: 'takeout', unit: 'pack' });
-    expect(inferItemDefaults('Leftover Chicken')).toEqual({ category: 'takeout', unit: 'pack' });
-    expect(inferItemDefaults('Chipotle Burrito')).toEqual({ category: 'takeout', unit: 'pack' });
-    expect(inferItemDefaults('Pepperoni Pizza')).toEqual({ category: 'takeout', unit: 'count' });
+    expect(inferItemDefaults('Pad Thai')).toEqual({ category: 'takeout' });
+    expect(inferItemDefaults('Leftover Chicken')).toEqual({ category: 'takeout' });
+    expect(inferItemDefaults('Chipotle Burrito')).toEqual({ category: 'takeout' });
+    expect(inferItemDefaults('Pepperoni Pizza')).toEqual({ category: 'takeout' });
     expect(CATEGORY_ORDER).toContain('takeout');
     expect(CATEGORY_META.takeout.label).toBe('Takeout');
     expect(defaultLocationFor('takeout')).toBe('fridge');
   });
 
-  it('infers category and unit across grocery categories and unit cues', () => {
-    expect(inferItemDefaults('Oat Milk')).toEqual({ category: 'dairy', unit: 'bottle' });
-    expect(inferItemDefaults('Peanut Butter')).toEqual({ category: 'pantry', unit: 'pack' });
-    expect(inferItemDefaults('Teriyaki Sauce')).toEqual({ category: 'condiments', unit: 'bottle' });
-    expect(inferItemDefaults('Frozen Berries')).toEqual({ category: 'frozen', unit: 'pack' });
-    expect(inferItemDefaults('Sparkling Water')).toEqual({ category: 'beverages', unit: 'can' });
-    expect(inferItemDefaults('Canned Corn')).toEqual({ category: 'produce', unit: 'can' });
-    expect(inferItemDefaults('Spinach')).toEqual({ category: 'produce', unit: 'bunch' });
-    expect(inferItemDefaults('Garlic')).toEqual({ category: 'produce', unit: 'clove' });
+  it('infers category across grocery categories', () => {
+    expect(inferItemDefaults('Oat Milk')).toEqual({ category: 'dairy' });
+    expect(inferItemDefaults('Peanut Butter')).toEqual({ category: 'pantry' });
+    expect(inferItemDefaults('Teriyaki Sauce')).toEqual({ category: 'condiments' });
+    expect(inferItemDefaults('Frozen Berries')).toEqual({ category: 'frozen' });
+    expect(inferItemDefaults('Sparkling Water')).toEqual({ category: 'beverages' });
+    expect(inferItemDefaults('Canned Corn')).toEqual({ category: 'produce' });
+    expect(inferItemDefaults('Spinach')).toEqual({ category: 'produce' });
+    expect(inferItemDefaults('Garlic')).toEqual({ category: 'produce' });
   });
 
   it('returns null for blank or unrecognized names', () => {

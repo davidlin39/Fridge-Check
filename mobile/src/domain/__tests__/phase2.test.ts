@@ -24,7 +24,6 @@ const item = (over: Partial<InventoryItem>): InventoryItem => ({
   name: 'X',
   category: 'produce',
   quantity: 1,
-  unit: 'count',
   lowAt: 1,
   location: 'fridge',
   staple: false,
@@ -37,7 +36,6 @@ const listItem = (over: Partial<ShoppingListItem>): ShoppingListItem => ({
   name: 'Eggs',
   category: 'dairy',
   quantity: 1,
-  unit: 'count',
   checked: false,
   source: 'manual',
   addedAt: '2024-01-01T00:00:00Z',
@@ -137,7 +135,7 @@ describe('list quantity + reasons', () => {
   it('keeps the reason when merging drafts', () => {
     const result = mergeIntoList(
       [],
-      toDraft('Eggs', 'dairy', 1, 'count', 'meal', 'For omelette'),
+      toDraft('Eggs', 'dairy', 1, 'meal', 'For omelette'),
       genId,
     );
     expect(result.added[0].reason).toBe('For omelette');

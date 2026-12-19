@@ -14,7 +14,6 @@ import { FoodThumb } from '@/components/food-thumb';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Brand, Spacing } from '@/constants/theme';
-import { UNIT_LABELS } from '@/domain/categories';
 import {
   consumptionTotals,
   cookedMealStats,
@@ -164,7 +163,7 @@ export default function InsightsScreen() {
                     </View>
                   </View>
                   <Text style={[styles.rowValue, { color: theme.text }]}>
-                    {c.qty} {UNIT_LABELS[c.unit]}
+                    {c.qty}
                   </Text>
                 </View>
               ))}
@@ -241,7 +240,7 @@ export default function InsightsScreen() {
                     <Text style={[styles.rowTitle, { color: theme.text }]}>{p.name}</Text>
                     <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
                       {p.shortage
-                        ? `short ~${p.shortage.shortBy} ${UNIT_LABELS[p.unit]} for ${p.shortage.mealName} (${fmtDate(p.shortage.at)})`
+                        ? `short ~${p.shortage.shortBy} for ${p.shortage.mealName} (${fmtDate(p.shortage.at)})`
                         : `runs out ~${p.depletionAt ? fmtDate(p.depletionAt) : 'soon'}`}
                     </Text>
                     <Text style={[styles.rowSub, { color: theme.textSecondary }]} numberOfLines={2}>

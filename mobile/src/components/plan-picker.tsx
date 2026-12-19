@@ -92,9 +92,10 @@ export function PlanPicker({
         ? 'Next week'
         : null;
 
-  const existingInSelected = entries.find(
-    (e) => e.day === selectedDay && e.slot === selectedSlot,
-  );
+  const existingInSelected =
+    selectedSlot === 'snack'
+      ? undefined
+      : entries.find((e) => e.day === selectedDay && e.slot === selectedSlot);
   const isSameMealInSelected = Boolean(
     existingInSelected && sameMealName(existingInSelected.meal, meal),
   );
@@ -213,8 +214,13 @@ export function PlanPicker({
           <View key={rowIdx} style={styles.slotRow}>
             {row.map((s) => {
               const active = s.key === selectedSlot;
-              const entry = entries.find((e) => e.day === selectedDay && e.slot === s.key);
+              const slotEntries = entries.filter(
+                (e) => e.day === selectedDay && e.slot === s.key,
+              );
+              const entry =
+                slotEntries.find((e) => sameMealName(e.meal, meal)) ?? slotEntries[0];
               const isThis = Boolean(entry && sameMealName(entry.meal, meal));
+              const isSnack = s.key === 'snack';
               return (
                 <Pressable
                   key={s.key}
@@ -254,11 +260,13 @@ export function PlanPicker({
                             : theme.textSecondary,
                       },
                     ]}>
-                    {isThis
-                      ? `Planned · ${entry!.servings} srv`
-                      : entry
-                        ? entry.meal.name
-                        : 'Available'}
+                    {isSnack && slotEntries.length > 0
+                      ? `${slotEntries.length} snack${slotEntries.length === 1 ? '' : 's'} · add more`
+                      : isThis
+                        ? `Planned · ${entry!.servings} srv`
+                        : entry
+                          ? entry.meal.name
+                          : 'Available'}
                   </Text>
                 </Pressable>
               );

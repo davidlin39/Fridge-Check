@@ -180,7 +180,6 @@ export interface PurchaseItemInput {
   name: string;
   category: string;
   quantity: number;
-  unit: string;
   location?: string;
 }
 

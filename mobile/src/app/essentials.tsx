@@ -123,7 +123,7 @@ export default function EssentialsScreen() {
                     accessibilityRole="button"
                     style={[styles.chip, active && styles.chipActive]}
                     onPress={() =>
-                      active ? stopAlwaysStocking(s.name) : alwaysStock(s.name, { unit: s.unit })
+                      active ? stopAlwaysStocking(s.name) : alwaysStock(s.name)
                     }>
                     <Text style={[styles.chipText, active && styles.chipTextActive]}>
                       {s.name}
@@ -205,7 +205,7 @@ export default function EssentialsScreen() {
                     <Text style={[styles.rowTitle, { color: theme.text }]}>{p.displayName}</Text>
                     <Text style={[styles.rowSub, { color: theme.textSecondary }]}>
                       {p.preferredQuantity
-                        ? `Keep ${p.preferredQuantity} ${p.preferredUnit ?? 'count'}`
+                        ? `Keep ${p.preferredQuantity}`
                         : 'Always keep stocked'}
                     </Text>
                   </View>

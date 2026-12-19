@@ -9,7 +9,7 @@ import { Screen } from '@/components/screen';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { knownItems } from '@/domain/autofill';
-import { CATEGORY_META, UNIT_LABELS } from '@/domain/categories';
+import { CATEGORY_META } from '@/domain/categories';
 import { restockSuggestions } from '@/domain/inventory';
 import { groupByCategory, namesOnList, toDraft } from '@/domain/shoppingList';
 import type { Category, ShoppingListItem, ShoppingSource } from '@/domain/types';
@@ -113,7 +113,6 @@ export default function ListScreen() {
                       s.name,
                       s.category,
                       s.quantity,
-                      s.unit,
                       'restock',
                       s.reason === 'out' ? 'Out of stock' : 'Running low',
                     ),
@@ -243,7 +242,7 @@ function ListRow({
             <Ionicons name="remove" size={14} color={Brand.green700} />
           </Pressable>
           <Text style={[styles.qty, { color: theme.text }]}>
-            {item.quantity} {UNIT_LABELS[item.unit]}
+            {item.quantity}
           </Text>
           <Pressable
             accessibilityRole="button"

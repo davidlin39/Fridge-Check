@@ -24,21 +24,18 @@ GOOD_RECIPE = {
         {
             "name": "Chicken Breast",
             "quantity": 1.5,
-            "unit": "lb",
             "category": "meat",
             "optional": False,
         },
         {
             "name": "Lemon",
             "quantity": 2,
-            "unit": "count",
             "category": "fruits",
             "optional": False,
         },
         {
             "name": "Fresh Parsley",
             "quantity": None,
-            "unit": None,
             "category": "vegetables",
             "optional": True,
         },

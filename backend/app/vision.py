@@ -39,7 +39,6 @@ Identify every distinct grocery item VISIBLE in the images. Rules:
 - "category" must be one of: {CATEGORIES}
 - "location" is your best guess where it is stored: one of {LOCATIONS}. Use "unknown" when unclear.
 - "quantity": estimate only when it is genuinely visible (item count, labeled size). Return null when unknown — do not invent numbers.
-- "unit": the natural purchase unit (count, pack, bunch, can, bottle, dozen, g, kg, oz, lb, ml, l, cup, tbsp, tsp). null when quantity is null.
 - "confidence": 0.0-1.0 that the item is present AND correctly identified.
 - "requires_confirmation": true when you identified the item but could not estimate its quantity.
 - When several images are provided, deduplicate: report each distinct item once.
@@ -58,13 +57,12 @@ FRIDGE_SCHEMA = {
                     "name": {"type": "string"},
                     "category": {"type": "string", "enum": CATEGORIES},
                     "quantity": {"type": ["number", "null"]},
-                    "unit": {"type": ["string", "null"]},
                     "confidence": {"type": "number"},
                     "location": {"type": "string", "enum": LOCATIONS},
                     "requires_confirmation": {"type": "boolean"},
                 },
                 "required": [
-                    "name", "category", "quantity", "unit",
+                    "name", "category", "quantity",
                     "confidence", "location", "requires_confirmation",
                 ],
                 "additionalProperties": False,
@@ -80,7 +78,7 @@ RECIPE_PROMPT = """You are reading screenshot(s) of a recipe (a card, webpage, o
 Extract exactly what is written. Rules:
 - "name": the dish title. If no title is visible, infer a reasonable name and set "name_inferred": true; otherwise false.
 - "servings": the printed serving size as a number; null when not stated (and then set "servings_inferred": true).
-- "ingredients": every ingredient line, with "name", "quantity" (number or null), "unit" (string or null, e.g. "cup", "tbsp", "g", "count"). Set "inferred": true for any ingredient whose quantity you had to guess; prefer null quantity + inferred true over inventing amounts.
+- "ingredients": every ingredient line, with "name", "quantity" (number or null). Set "inferred": true for any ingredient whose quantity you had to guess; prefer null quantity + inferred true over inventing amounts.
 - "instructions": ordered preparation steps, verbatim-ish, only when visible. Empty array when not shown.
 - Extract what is written; flag anything you inferred. Never add ingredients that are not listed.
 - If the image does not contain a recipe, return an empty "ingredients" array and a best-effort name."""
@@ -99,10 +97,9 @@ RECIPE_SCHEMA = {
                 "properties": {
                     "name": {"type": "string"},
                     "quantity": {"type": ["number", "null"]},
-                    "unit": {"type": ["string", "null"]},
                     "inferred": {"type": "boolean"},
                 },
-                "required": ["name", "quantity", "unit", "inferred"],
+                "required": ["name", "quantity", "inferred"],
                 "additionalProperties": False,
             },
         },
@@ -132,11 +129,10 @@ GENERATE_SCHEMA = {
                 "properties": {
                     "name": {"type": "string"},
                     "quantity": {"type": ["number", "null"]},
-                    "unit": {"type": ["string", "null"]},
                     "category": {"type": "string", "enum": CATEGORIES},
                     "optional": {"type": "boolean"},
                 },
-                "required": ["name", "quantity", "unit", "category", "optional"],
+                "required": ["name", "quantity", "category", "optional"],
                 "additionalProperties": False,
             },
         },
@@ -164,7 +160,6 @@ def _generate_prompt(req: MealGenerateRequest) -> str:
     rules += [
         '- "category" must be one of: ' + ", ".join(CATEGORIES),
         '- "quantity" is the amount needed for the full recipe (number); null only when an amount genuinely cannot be specified (e.g. "salt to taste" — then also set "optional": true).',
-        '- "unit": a kitchen unit (count, pack, bunch, can, bottle, dozen, g, kg, oz, lb, ml, l, cup, tbsp, tsp, clove, slice); null when quantity is null.',
         '- "optional": true for garnish/finishing ingredients the dish works without.',
         "- Scale all quantities to the requested servings.",
         "- Instructions: concise numbered steps.",
@@ -286,7 +281,6 @@ def detect_fridge_items(images: list[PreparedImage]) -> FridgeScanResponse:
                 name=name,
                 category=raw.get("category", GroceryCategory.other),
                 quantity=quantity,
-                unit=raw.get("unit"),
                 confidence=confidence,
                 location=raw.get("location", StorageLocation.unknown),
                 requires_confirmation=requires_confirmation,

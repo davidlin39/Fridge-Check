@@ -50,7 +50,7 @@ export function addInventoryItem(
   if (existing) {
     return items.map((it) =>
       it.id === existing.id
-        ? { ...it, quantity: it.quantity + draft.quantity, category: draft.category, unit: draft.unit }
+        ? { ...it, quantity: it.quantity + draft.quantity, category: draft.category }
         : it,
     );
   }
@@ -113,7 +113,6 @@ export function expiringSoon(
 export interface RestockSuggestion {
   name: string;
   category: InventoryItem['category'];
-  unit: InventoryItem['unit'];
   quantity: number;
   reason: 'low' | 'out' | 'usually-stocked';
 }
@@ -131,7 +130,6 @@ export function restockSuggestions(items: InventoryItem[]): RestockSuggestion[] 
       suggestions.push({
         name: it.name,
         category: it.category,
-        unit: it.unit,
         quantity: Math.max(1, it.lowAt + 1),
         reason: 'out',
       });
@@ -139,7 +137,6 @@ export function restockSuggestions(items: InventoryItem[]): RestockSuggestion[] 
       suggestions.push({
         name: it.name,
         category: it.category,
-        unit: it.unit,
         quantity: it.lowAt + 1 - it.quantity,
         reason: 'low',
       });

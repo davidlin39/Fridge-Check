@@ -13,8 +13,7 @@ import { Card } from '@/components/ui/card';
 import { Brand, Spacing } from '@/constants/theme';
 import { displayQty } from '@/domain/matching';
 import { planDeductions, type Deduction } from '@/domain/planner';
-import { UNIT_LABELS } from '@/domain/categories';
-import type { InventoryItem, Meal, MealPlanEntry, Unit } from '@/domain/types';
+import type { InventoryItem, Meal, MealPlanEntry } from '@/domain/types';
 import { useTheme } from '@/hooks/use-theme';
 
 export interface CookTarget {
@@ -90,8 +89,7 @@ export function CookConfirm({
               <View style={styles.rowText}>
                 <Text style={[styles.rowName, { color: theme.text }]}>{d.itemName}</Text>
                 <Text style={[styles.rowMeta, { color: theme.textSecondary }]}>
-                  {displayQty(item?.quantity ?? 0)} → {displayQty(Math.max(0, (item?.quantity ?? 0) - amt))}{' '}
-                  {UNIT_LABELS[item?.unit as Unit] ?? item?.unit}
+                  {displayQty(item?.quantity ?? 0)} → {displayQty(Math.max(0, (item?.quantity ?? 0) - amt))}
                 </Text>
               </View>
               <View style={styles.stepper}>

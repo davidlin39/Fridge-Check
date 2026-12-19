@@ -382,7 +382,7 @@ export default function ScanScreen() {
                     <Ionicons name="remove" size={13} color={Brand.green700} />
                   </Pressable>
                   <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
-                    {d.quantity ?? '?'} {d.unit}
+                    {d.quantity ?? '?'}
                   </Text>
                   <Pressable
                     accessibilityRole="button"
