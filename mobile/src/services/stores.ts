@@ -50,15 +50,141 @@ const defaultLocationAdapter: LocationAdapter = {
     }),
 };
 
+export interface WebGeolocationLike {
+  getCurrentPosition: (
+    success: (pos: { coords: { latitude: number; longitude: number } }) => void,
+    error?: (err: { code: number; message?: string }) => void,
+    options?: { enableHighAccuracy?: boolean; timeout?: number; maximumAge?: number },
+  ) => void;
+}
+
+/**
+ * Browser-native single-call geolocation for Web.
+ *
+ * Bypasses `expo-location`'s web wrapper, which calls `navigator.permissions.query`
+ * (unsupported on some WebKit/Safari versions), issues `getCurrentPosition` twice,
+ * and omits a timeout (causing macOS browsers to hang or fail with POSITION_UNAVAILABLE).
+ */
+export async function requestWebCurrentLocation(
+  geo?: WebGeolocationLike | null,
+  options?: { isSecureContext?: boolean; timeoutMs?: number },
+): Promise<LocationOutcome> {
+  const isSecure =
+    options?.isSecureContext ??
+    (typeof window !== 'undefined' && typeof window.isSecureContext === 'boolean'
+      ? window.isSecureContext
+      : true);
+
+  if (!isSecure) {
+    return {
+      status: 'unavailable',
+      message:
+        'Browser location requires an HTTPS connection. You can still search saved stores or add a store manually.',
+    };
+  }
+
+  const geolocation =
+    geo !== undefined
+      ? geo
+      : typeof navigator !== 'undefined' && 'geolocation' in navigator
+        ? navigator.geolocation
+        : null;
+
+  if (!geolocation) {
+    return {
+      status: 'services-disabled',
+      message:
+        'Location is not supported by this browser. You can still add a store manually.',
+    };
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 12_000;
+
+  return new Promise<LocationOutcome>((resolve) => {
+    let settled = false;
+    const finish = (outcome: LocationOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve(outcome);
+    };
+
+    // Guard against browsers that neither invoke success nor error when a prompt is dismissed.
+    const guardTimer = setTimeout(() => {
+      finish({
+        status: 'unavailable',
+        message:
+          'Location request timed out. Check your browser location prompt and macOS Location Services, or add a store manually.',
+      });
+    }, timeoutMs + 1_500);
+
+    try {
+      geolocation.getCurrentPosition(
+        (position) => {
+          const { latitude, longitude } = position.coords;
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+            finish({
+              status: 'unavailable',
+              message:
+                'Could not read valid coordinates right now. Try again or enter a store manually.',
+            });
+            return;
+          }
+          finish({ status: 'ok', coords: { latitude, longitude } });
+        },
+        (err) => {
+          // Standard W3C GeolocationPositionError codes: 1 = PERMISSION_DENIED, 2 = POSITION_UNAVAILABLE, 3 = TIMEOUT
+          if (err.code === 1) {
+            finish({
+              status: 'denied',
+              message:
+                'Location permission was denied. Allow location for this site in your browser (and in macOS System Settings → Privacy & Security → Location Services), or add a store manually.',
+            });
+            return;
+          }
+          if (err.code === 3) {
+            finish({
+              status: 'unavailable',
+              message:
+                'Location request timed out. Try again or add a store manually.',
+            });
+            return;
+          }
+          finish({
+            status: 'unavailable',
+            message:
+              'Your browser could not determine your location. On macOS, check System Settings → Privacy & Security → Location Services for your browser, or add a store manually.',
+          });
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: timeoutMs,
+          maximumAge: 60_000,
+        },
+      );
+    } catch {
+      finish({
+        status: 'unavailable',
+        message:
+          'Current location is unavailable in this browser. You can add a store manually instead.',
+      });
+    }
+  });
+}
+
 /**
  * Explicitly requests foreground location permission and reads the current GPS fix once.
  * Never requests background location and never persists location history.
  */
 export async function requestCurrentLocation(
-  adapter: LocationAdapter = defaultLocationAdapter,
+  adapter?: LocationAdapter,
 ): Promise<LocationOutcome> {
+  if (!adapter && Platform.OS === 'web') {
+    return requestWebCurrentLocation();
+  }
+  const activeAdapter = adapter ?? defaultLocationAdapter;
   try {
-    const perm = await adapter.requestForegroundPermissionsAsync();
+    const perm = await activeAdapter.requestForegroundPermissionsAsync();
     if (perm.status !== 'granted') {
       return {
         status: 'denied',
@@ -67,7 +193,7 @@ export async function requestCurrentLocation(
       };
     }
 
-    const enabled = await adapter.hasServicesEnabledAsync();
+    const enabled = await activeAdapter.hasServicesEnabledAsync();
     if (!enabled) {
       return {
         status: 'services-disabled',
@@ -76,7 +202,7 @@ export async function requestCurrentLocation(
       };
     }
 
-    const position = await adapter.getCurrentPositionAsync();
+    const position = await activeAdapter.getCurrentPositionAsync();
     const { latitude, longitude } = position.coords;
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
       return {
