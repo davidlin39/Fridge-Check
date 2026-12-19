@@ -93,13 +93,15 @@ import {
   type ListDraft,
 } from '@/domain/shoppingList';
 import {
+  mergeOfflineSavedStores,
+  normalizeSavedStoresSelection,
   selectSavedStore,
   setSavedStoreLabel,
   toggleFavoriteSavedStore,
   upsertSavedStore,
   type SaveStoreDraft,
 } from '@/domain/stores';
-import type { AppState } from '@/lib/app-state';
+import { preserveSavedStoresOnReset, type AppState } from '@/lib/app-state';
 import {
   emptyState,
   isEmptyState,
@@ -130,6 +132,7 @@ export type { AppState } from '@/lib/app-state';
 
 type Action =
   | { type: 'state/hydrate'; state: AppState }
+  | { type: 'state/resetDemo'; state: AppState }
   | { type: 'inventory/add'; draft: InventoryDraft }
   | { type: 'inventory/addMany'; drafts: InventoryDraft[] }
   | { type: 'inventory/update'; id: string; patch: Partial<Omit<InventoryItem, 'id'>> }
@@ -207,7 +210,12 @@ function makeEvent(
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'state/hydrate':
-      return { ...action.state, savedStores: action.state.savedStores ?? [] };
+      return {
+        ...action.state,
+        savedStores: normalizeSavedStoresSelection(action.state.savedStores ?? []),
+      };
+    case 'state/resetDemo':
+      return preserveSavedStoresOnReset(state, action.state);
     case 'inventory/add': {
       const inventory = addInventoryItem(state.inventory, action.draft, genId);
       // A manual add restocks without a purchase record → a positive
@@ -601,6 +609,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [syncError, setSyncError] = useState(false);
   const [migrationOffer, setMigrationOffer] = useState(false);
   const synced = useRef(false); // true once remote state has been loaded
+  const cacheReady = useRef(false); // true once local cache has been read (even offline)
   const remoteIds = useRef<RemoteIds>(emptyRemoteIds());
   const stateRef = useRef(state);
   useEffect(() => {
@@ -618,6 +627,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     let cancelled = false;
     synced.current = false;
+    cacheReady.current = false;
     remoteIds.current = emptyRemoteIds();
 
     if (isGuest) {
@@ -628,6 +638,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           type: 'state/hydrate',
           state: isEmptyState(cached) ? seedState() : cached,
         });
+        cacheReady.current = true;
         synced.current = true;
         setSyncError(false);
         setCloudLoading(false);
@@ -643,16 +654,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!cancelled && !isEmptyState(cached)) {
         dispatch({ type: 'state/hydrate', state: cached });
       }
+      if (!cancelled) {
+        cacheReady.current = true;
+      }
       setCloudLoading(true);
       try {
         const remote = await loadRemoteState();
         if (cancelled) return;
-        dispatch({ type: 'state/hydrate', state: remote });
+        // Preserve any saved-store edits made while offline before this load.
+        const mergedStores = mergeOfflineSavedStores(
+          remote.savedStores,
+          cached?.savedStores ?? [],
+        );
+        dispatch({
+          type: 'state/hydrate',
+          state: { ...remote, savedStores: mergedStores },
+        });
         remoteIds.current = remoteIdsFromState(remote);
         synced.current = true;
         setSyncError(false);
       } catch {
-        // Offline or API down — keep the cache; pushes retry on next change.
+        // Offline or API down — keep the cache; cacheReady stays true so offline
+        // edits persist locally across restarts until cloud sync resumes.
         if (!cancelled) setSyncError(true);
       } finally {
         if (!cancelled) {
@@ -668,9 +691,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [userId, isGuest]);
 
-  // Cache every state change for the signed-in account or guest demo.
+  // Cache every state change for the signed-in account or guest demo,
+  // including mutations made while launched offline (`cacheReady.current`).
   useEffect(() => {
-    if (!userId || !synced.current) return;
+    if (!userId || !cacheReady.current) return;
     writeCache(userId, state);
   }, [state, userId]);
 
@@ -1016,7 +1040,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleFavoriteStore: (id) => dispatch({ type: 'stores/favorite', id }),
       setStoreLabel: (id, label) => dispatch({ type: 'stores/label', id, label }),
       removeSavedStore: (id) => dispatch({ type: 'stores/remove', id }),
-      resetData: () => dispatch({ type: 'state/hydrate', state: seedState() }),
+      resetData: () => dispatch({ type: 'state/resetDemo', state: seedState() }),
     }),
     [state, userId, isGuest, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
   );
