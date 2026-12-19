@@ -11,15 +11,15 @@ import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { CategoryIcon } from '@/components/category-icon';
+import { UnitDropdownMenu } from '@/components/ui/unit-select';
 import {
   CATEGORY_META,
   CATEGORY_ORDER,
-  UNITS,
   UNIT_LABELS,
 } from '@/domain/categories';
 import {
   autocomplete,
-  exactMatch,
+  inferItemDefaults,
   type ItemSuggestion,
 } from '@/domain/autofill';
 import { toDraft, type ListDraft } from '@/domain/shoppingList';
@@ -49,16 +49,16 @@ export function ListAddBar({
     () => (hasDraft ? autocomplete(catalog, draft) : []),
     [catalog, draft, hasDraft],
   );
-  const known = useMemo(
-    () => (hasDraft ? exactMatch(catalog, draft) : undefined),
+  const inferred = useMemo(
+    () => (hasDraft ? inferItemDefaults(draft, catalog) : null),
     [catalog, draft, hasDraft],
   );
 
-  // Effective values: explicit picks win, otherwise a known-name match
-  // autofills so "Eggs" lands as Dairy without the user touching a picker.
-  const effCategory = picked.category ? category : known?.category ?? category;
-  const effUnit = picked.unit ? unit : known?.unit ?? unit;
-  const effQty = picked.qty ? quantity : known?.quantity ?? quantity;
+  // Effective values: explicit picks win, otherwise catalog or keyword
+  // inference autofills so "Eggs" or "Pad Thai" land in the right category & unit.
+  const effCategory = picked.category ? category : inferred?.category ?? category;
+  const effUnit = picked.unit ? unit : inferred?.unit ?? unit;
+  const effQty = picked.qty ? quantity : inferred?.quantity ?? quantity;
 
   const reset = () => {
     setDraft('');
@@ -204,20 +204,14 @@ export function ListAddBar({
             </View>
           )}
           {openMenu === 'unit' && (
-            <View style={styles.options}>
-              {UNITS.map((u) => (
-                <OptionChip
-                  key={u}
-                  label={UNIT_LABELS[u]}
-                  active={u === effUnit}
-                  onPress={() => {
-                    setUnit(u);
-                    setPicked((p) => ({ ...p, unit: true }));
-                    setOpenMenu(null);
-                  }}
-                />
-              ))}
-            </View>
+            <UnitDropdownMenu
+              value={effUnit}
+              onSelect={(u) => {
+                setUnit(u);
+                setPicked((p) => ({ ...p, unit: true }));
+                setOpenMenu(null);
+              }}
+            />
           )}
         </View>
       )}

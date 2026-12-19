@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -14,7 +14,9 @@ import {
 } from 'react-native';
 
 import { Button } from '@/components/ui/button';
-import { CATEGORY_META, CATEGORY_ORDER, UNITS, UNIT_LABELS } from '@/domain/categories';
+import { UnitSelect } from '@/components/ui/unit-select';
+import { inferItemDefaults, type ItemSuggestion } from '@/domain/autofill';
+import { CATEGORY_META, CATEGORY_ORDER, defaultLocationFor } from '@/domain/categories';
 import type { InventoryDraft } from '@/domain/inventory';
 import type { Category, InventoryItem, StorageLocation, Unit } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
@@ -30,32 +32,69 @@ export interface ItemEditorModalProps {
   visible: boolean;
   /** When set, edits that item; when undefined, creates a new one. */
   item?: InventoryItem;
+  /** Known-item catalog used to auto-infer category and unit when adding a new item. */
+  catalog?: ItemSuggestion[];
   onClose: () => void;
   onSubmit: (draft: InventoryDraft) => void;
 }
 
-export function ItemEditorModal({ visible, item, onClose, onSubmit }: ItemEditorModalProps) {
+export function ItemEditorModal({
+  visible,
+  item,
+  catalog,
+  onClose,
+  onSubmit,
+}: ItemEditorModalProps) {
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       {visible && (
-        <EditorForm key={item?.id ?? 'new'} item={item} onClose={onClose} onSubmit={onSubmit} />
+        <EditorForm
+          key={item?.id ?? 'new'}
+          item={item}
+          catalog={catalog}
+          onClose={onClose}
+          onSubmit={onSubmit}
+        />
       )}
     </Modal>
   );
 }
 
-function EditorForm({ item, onClose, onSubmit }: Omit<ItemEditorModalProps, 'visible'>) {
+function EditorForm({ item, catalog, onClose, onSubmit }: Omit<ItemEditorModalProps, 'visible'>) {
   const theme = useTheme();
   const [name, setName] = useState(item?.name ?? '');
   const [category, setCategory] = useState<Category>(item?.category ?? 'produce');
   const [location, setLocation] = useState<StorageLocation>(item?.location ?? 'fridge');
   const [quantity, setQuantity] = useState(item?.quantity ?? 1);
   const [unit, setUnit] = useState<Unit>(item?.unit ?? 'count');
+  const [picked, setPicked] = useState({
+    category: Boolean(item),
+    location: Boolean(item),
+    unit: Boolean(item),
+    qty: Boolean(item),
+  });
   const [staple, setStaple] = useState(item?.staple ?? false);
   const [expiresIn, setExpiresIn] = useState<number | null>(() => {
     if (!item?.expiresAt) return null;
     return Math.max(0, Math.ceil((new Date(item.expiresAt).getTime() - Date.now()) / 86_400_000));
   });
+
+  const inferred = useMemo(
+    () => (!item ? inferItemDefaults(name, catalog) : null),
+    [item, name, catalog],
+  );
+
+  const effCategory = picked.category ? category : inferred?.category ?? category;
+  const effLocation = picked.location
+    ? location
+    : inferred
+      ? defaultLocationFor(inferred.category)
+      : location;
+  const effUnit = picked.unit ? unit : inferred?.unit ?? unit;
+  const effQuantity = picked.qty ? quantity : inferred?.quantity ?? quantity;
+
+  const autoCategory = !item && !picked.category && inferred !== null;
+  const autoUnit = !item && !picked.unit && inferred !== null;
 
   const valid = name.trim().length > 0;
 
@@ -63,10 +102,10 @@ function EditorForm({ item, onClose, onSubmit }: Omit<ItemEditorModalProps, 'vis
     if (!valid) return;
     onSubmit({
       name: name.trim(),
-      category,
-      location,
-      quantity,
-      unit,
+      category: effCategory,
+      location: effLocation,
+      quantity: effQuantity,
+      unit: effUnit,
       lowAt: item?.lowAt ?? 1,
       staple,
       expiresAt:
@@ -93,7 +132,7 @@ function EditorForm({ item, onClose, onSubmit }: Omit<ItemEditorModalProps, 'vis
             <TextInput
               value={name}
               onChangeText={setName}
-              placeholder="e.g. Oat Milk"
+              placeholder="e.g. Oat Milk, Pad Thai, Eggs"
               placeholderTextColor={theme.textSecondary}
               autoFocus={!item}
               style={[
@@ -102,14 +141,24 @@ function EditorForm({ item, onClose, onSubmit }: Omit<ItemEditorModalProps, 'vis
               ]}
             />
 
-            <Text style={[styles.label, { color: theme.textSecondary }]}>Category</Text>
+            <View style={styles.labelRow}>
+              <Text style={[styles.labelText, { color: theme.textSecondary }]}>Category</Text>
+              {autoCategory && (
+                <View style={styles.autoBadge}>
+                  <Text style={styles.autoBadgeText}>Auto</Text>
+                </View>
+              )}
+            </View>
             <View style={styles.chips}>
               {CATEGORY_ORDER.map((c) => (
                 <Chip
                   key={c}
                   label={CATEGORY_META[c].label}
-                  active={category === c}
-                  onPress={() => setCategory(c)}
+                  active={effCategory === c}
+                  onPress={() => {
+                    setCategory(c);
+                    setPicked((p) => ({ ...p, category: true }));
+                  }}
                 />
               ))}
             </View>
@@ -121,8 +170,11 @@ function EditorForm({ item, onClose, onSubmit }: Omit<ItemEditorModalProps, 'vis
                   key={l.key}
                   label={l.label}
                   icon={l.icon}
-                  active={location === l.key}
-                  onPress={() => setLocation(l.key)}
+                  active={effLocation === l.key}
+                  onPress={() => {
+                    setLocation(l.key);
+                    setPicked((p) => ({ ...p, location: true }));
+                  }}
                 />
               ))}
             </View>
@@ -131,30 +183,34 @@ function EditorForm({ item, onClose, onSubmit }: Omit<ItemEditorModalProps, 'vis
             <View style={styles.qtyRow}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setQuantity((q) => Math.max(0, q - 1))}
+                onPress={() => {
+                  setQuantity(Math.max(0, effQuantity - 1));
+                  setPicked((p) => ({ ...p, qty: true }));
+                }}
                 style={styles.stepper}>
                 <Ionicons name="remove" size={20} color={Brand.green900} />
               </Pressable>
-              <Text style={[styles.qtyValue, { color: theme.text }]}>{quantity}</Text>
+              <Text style={[styles.qtyValue, { color: theme.text }]}>{effQuantity}</Text>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setQuantity((q) => q + 1)}
+                onPress={() => {
+                  setQuantity(effQuantity + 1);
+                  setPicked((p) => ({ ...p, qty: true }));
+                }}
                 style={styles.stepper}>
                 <Ionicons name="add" size={20} color={Brand.green900} />
               </Pressable>
             </View>
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>Unit</Text>
-            <View style={styles.chips}>
-              {UNITS.map((u) => (
-                <Chip
-                  key={u}
-                  label={UNIT_LABELS[u]}
-                  active={unit === u}
-                  onPress={() => setUnit(u)}
-                />
-              ))}
-            </View>
+            <UnitSelect
+              value={effUnit}
+              inferred={autoUnit}
+              onChange={(u) => {
+                setUnit(u);
+                setPicked((p) => ({ ...p, unit: true }));
+              }}
+            />
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>Expires in</Text>
             <View style={styles.chips}>
@@ -259,6 +315,32 @@ const styles = StyleSheet.create({
   form: {
     gap: Spacing.one,
     paddingBottom: Spacing.two,
+  },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+    marginBottom: Spacing.one,
+  },
+  autoBadge: {
+    backgroundColor: Brand.green100,
+    borderRadius: Radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  autoBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: Brand.green700,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  labelText: {
+    fontSize: 13,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
   label: {
     fontSize: 13,

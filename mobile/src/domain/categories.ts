@@ -19,6 +19,7 @@ export const CATEGORY_META: Record<Category, CategoryMeta> = {
   beverages: { label: 'Beverages', icon: 'beer', color: '#E7E3F4', iconColor: '#5B4B9E' },
   condiments: { label: 'Condiments', icon: 'flask', color: '#F0EBDA', iconColor: '#8C7A1F' },
   snacks: { label: 'Snacks', icon: 'pizza', color: '#FBE9F0', iconColor: '#A2386B' },
+  takeout: { label: 'Takeout', icon: 'fast-food', color: '#FCEBD8', iconColor: '#B85319' },
   other: { label: 'Other', icon: 'basket', color: '#E8E8E4', iconColor: '#5C6660' },
 };
 
@@ -33,6 +34,7 @@ export const CATEGORY_ORDER: Category[] = [
   'beverages',
   'condiments',
   'snacks',
+  'takeout',
   'other',
 ];
 
@@ -47,6 +49,7 @@ export const DEFAULT_LOCATION: Record<Category, StorageLocation> = {
   beverages: 'fridge',
   condiments: 'fridge',
   snacks: 'pantry',
+  takeout: 'fridge',
   other: 'fridge',
 };
 

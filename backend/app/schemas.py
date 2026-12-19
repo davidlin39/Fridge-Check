@@ -23,6 +23,7 @@ class GroceryCategory(str, Enum):
     condiments = "condiments"
     grains = "grains"
     frozen_foods = "frozen_foods"
+    takeout = "takeout"
     other = "other"
 
 

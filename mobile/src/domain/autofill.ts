@@ -168,3 +168,210 @@ export function exactMatch(
   const key = normalizeIngredient(name);
   return key ? catalog.find((s) => s.key === key) : undefined;
 }
+
+export interface InferredItemDefaults {
+  category: Category;
+  unit: Unit;
+  quantity?: number;
+}
+
+interface InferenceRule {
+  category: Category;
+  unit: Unit;
+  patterns: RegExp[];
+}
+
+const UNIT_CUES: { unit: Unit; pattern: RegExp }[] = [
+  { unit: 'dozen', pattern: /\bdozen\b/ },
+  { unit: 'can', pattern: /\b(canned|can of)\b/ },
+  { unit: 'bottle', pattern: /\b(bottled|bottle of)\b/ },
+  { unit: 'bunch', pattern: /\bbunch\b/ },
+  { unit: 'slice', pattern: /\bsliced?\b/ },
+  { unit: 'clove', pattern: /\bcloves?\b/ },
+  { unit: 'pack', pattern: /\b(pack|bag|box|carton|tub|container)\b/ },
+];
+
+/** Ordered most-specific first so e.g. "leftover chicken" → takeout, "frozen berries" → frozen. */
+const INFERENCE_RULES: InferenceRule[] = [
+  {
+    category: 'takeout',
+    unit: 'pack',
+    patterns: [
+      /\b(takeout|take-out|take out|leftovers?|to-go|delivery|bento|dim sum)\b/,
+      /\b(pad thai|fried rice|lo mein|chow mein|sushi|sashimi|ramen|pho|poke|bibimbap)\b/,
+      /\b(dumplings?|gyoza|spring rolls?|egg rolls?|general tso|orange chicken|teriyaki chicken|tikka|korma|biryani|curry)\b/,
+      /\b(wings?|nuggets?|fries|shawarma|falafel|gyro|kebab|chipotle|panera|sweetgreen|cava|panda express)\b/,
+    ],
+  },
+  {
+    category: 'takeout',
+    unit: 'count',
+    patterns: [
+      /\b(pizza|burritos?|quesadillas?|enchiladas?|tacos?|burgers?|cheeseburgers?|sandwiches?|subs?|wraps?|boba|bubble tea)\b/,
+    ],
+  },
+  {
+    category: 'frozen',
+    unit: 'pack',
+    patterns: [
+      /\b(frozen|ice cream|gelato|sorbet|popsicles?|waffles?|tater tots|edamame)\b/,
+    ],
+  },
+  {
+    category: 'condiments',
+    unit: 'bottle',
+    patterns: [
+      /\b(sauce|ketchup|mustard|mayo|mayonnaise|vinegar|oil|dressing|sriracha|salsa|pesto|relish|ranch|honey|syrup|jam|jelly|marmalade|tahini|miso|hoisin|worcestershire|bbq)\b/,
+    ],
+  },
+  {
+    category: 'pantry',
+    unit: 'pack',
+    patterns: [/\b(peanut butter|almond butter|cashew butter|sunflower butter|nut butter)\b/],
+  },
+  {
+    category: 'dairy',
+    unit: 'dozen',
+    patterns: [/\beggs?\b/],
+  },
+  {
+    category: 'dairy',
+    unit: 'bottle',
+    patterns: [
+      /\b(milk|oat milk|almond milk|soy milk|coconut milk|cream|half and half|kefir|buttermilk)\b/,
+    ],
+  },
+  {
+    category: 'dairy',
+    unit: 'pack',
+    patterns: [
+      /\b(yogurt|cheese|cheddar|mozzarella|parmesan|feta|brie|gouda|ricotta|butter|sour cream|ghee)\b/,
+    ],
+  },
+  {
+    category: 'beverages',
+    unit: 'can',
+    patterns: [
+      /\b(soda|cola|coke|pepsi|sprite|seltzer|sparkling water|la croix|beer|cider|energy drink|red bull)\b/,
+    ],
+  },
+  {
+    category: 'beverages',
+    unit: 'bottle',
+    patterns: [
+      /\b(juice|water|lemonade|iced tea|kombucha|wine|cold brew|smoothie|gatorade)\b/,
+    ],
+  },
+  {
+    category: 'beverages',
+    unit: 'pack',
+    patterns: [/\b(coffee|tea|matcha|espresso|chai)\b/],
+  },
+  {
+    category: 'meat',
+    unit: 'pack',
+    patterns: [
+      /\b(chicken|beef|steak|pork|turkey|lamb|bacon|sausage|ham|salami|prosciutto|salmon|tuna|shrimp|cod|tilapia|crab|lobster|fish|tofu|tempeh)\b/,
+    ],
+  },
+  {
+    category: 'bakery',
+    unit: 'count',
+    patterns: [/\b(baguettes?|croissants?|muffins?|donuts?|doughnuts?|pastries|pastry|cakes?|pies?)\b/],
+  },
+  {
+    category: 'bakery',
+    unit: 'pack',
+    patterns: [
+      /\b(bread|sourdough|bagels?|tortillas?|pita|naan|buns?|rolls?|brioche)\b/,
+    ],
+  },
+  {
+    category: 'snacks',
+    unit: 'pack',
+    patterns: [
+      /\b(chips?|crackers?|pretzels?|popcorn|cookies?|chocolate|candy|granola bars?|protein bars?|trail mix|nuts?|almonds?|cashews?|walnuts?|pistachios?|peanuts?|hummus|guacamole|dip|jerky|gummies|brownies?)\b/,
+    ],
+  },
+  {
+    category: 'pantry',
+    unit: 'can',
+    patterns: [
+      /\b(beans?|chickpeas?|lentils?|soup|broth|stock|tomato paste|diced tomatoes?|crushed tomatoes?)\b/,
+    ],
+  },
+  {
+    category: 'pantry',
+    unit: 'pack',
+    patterns: [
+      /\b(rice|pasta|spaghetti|penne|macaroni|noodles?|flour|sugar|oats?|oatmeal|cereal|granola|quinoa|couscous|peanut butter|almond butter|salt|spice|cumin|paprika|cinnamon|oregano|baking soda|baking powder|yeast|cornstarch|breadcrumbs|panko)\b/,
+    ],
+  },
+  {
+    category: 'produce',
+    unit: 'bunch',
+    patterns: [
+      /\b(spinach|kale|lettuce|arugula|cilantro|parsley|basil|mint|scallions?|green onions?|broccoli|asparagus|celery|bok choy|chard|collards?|dill|thyme|rosemary|chives)\b/,
+    ],
+  },
+  {
+    category: 'produce',
+    unit: 'clove',
+    patterns: [/\bgarlic\b/],
+  },
+  {
+    category: 'produce',
+    unit: 'pack',
+    patterns: [
+      /\b(berries|berry|strawberries|strawberry|blueberries|blueberry|raspberries|raspberry|blackberries|blackberry|grapes?|cherries|cherry|mushrooms?|salad|sprouts?)\b/,
+    ],
+  },
+  {
+    category: 'produce',
+    unit: 'count',
+    patterns: [
+      /\b(apples?|bananas?|oranges?|lemons?|limes?|avocados?|onions?|potatoes?|potato|carrots?|cucumbers?|peppers?|jalapenos?|zucchini|squash|eggplants?|corn|peaches?|pears?|plums?|mangos?|mangoes|pineapples?|watermelons?|melons?|kiwis?|cabbage|cauliflower|radishes?|beets?|ginger|tomatoes?|tomato)\b/,
+    ],
+  },
+];
+
+/**
+ * Infers likely category and unit for a typed item name. Checks the user's
+ * known catalog first, then falls back to keyword heuristics. Returns null
+ * when no rule matches so callers can keep their default.
+ */
+export function inferItemDefaults(
+  name: string,
+  catalog?: ItemSuggestion[],
+): InferredItemDefaults | null {
+  const normalized = normalizeName(name);
+  if (!normalized) return null;
+
+  if (catalog) {
+    const known = exactMatch(catalog, name);
+    if (known) {
+      return {
+        category: known.category,
+        unit: known.unit,
+        quantity: known.quantity,
+      };
+    }
+  }
+
+  const cueUnit = UNIT_CUES.find((c) => c.pattern.test(normalized))?.unit;
+
+  for (const rule of INFERENCE_RULES) {
+    if (rule.patterns.some((p) => p.test(normalized))) {
+      return {
+        category: rule.category,
+        unit: cueUnit ?? rule.unit,
+      };
+    }
+  }
+
+  if (cueUnit) {
+    return { category: 'other', unit: cueUnit };
+  }
+
+  return null;
+}

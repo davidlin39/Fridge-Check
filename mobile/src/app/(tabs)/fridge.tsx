@@ -9,6 +9,7 @@ import { Screen } from '@/components/screen';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { knownItems } from '@/domain/autofill';
 import { CATEGORY_META, CATEGORY_ORDER, UNIT_LABELS } from '@/domain/categories';
 import { daysUntilExpiry, normalizeName, stockStatus } from '@/domain/inventory';
 import type {
@@ -50,6 +51,18 @@ export default function FridgeScreen() {
   const [category, setCategory] = useState<Category | 'all'>('all');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<InventoryItem | undefined>(undefined);
+
+  const catalog = useMemo(
+    () =>
+      knownItems({
+        inventory: state.inventory,
+        purchases: state.purchases,
+        scans: state.scans,
+        savedRecipes: state.savedRecipes,
+        preferences: state.preferences,
+      }),
+    [state.inventory, state.purchases, state.scans, state.savedRecipes, state.preferences],
+  );
 
   const filtered = useMemo(() => {
     const q = normalizeName(query);
@@ -188,6 +201,7 @@ export default function FridgeScreen() {
       <ItemEditorModal
         visible={editorOpen}
         item={editing}
+        catalog={catalog}
         onClose={() => setEditorOpen(false)}
         onSubmit={(draft) => {
           if (editing) {
