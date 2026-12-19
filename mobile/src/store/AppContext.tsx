@@ -51,7 +51,9 @@ import type {
   MealPlan,
   PredictionPrefs,
   PredictionSnapshot,
+  PriceHistoryEntry,
   Purchase,
+  ReceiptCurrency,
   ScanRecord,
   ShoppingTrip,
   StorePreferences,
@@ -98,6 +100,11 @@ import {
   buildShoppingTrip,
   DEFAULT_STORE_PREFS,
 } from '@/domain/storePreferences';
+import {
+  findDuplicateManualPurchase,
+  isDuplicateReceipt,
+  learnAbbreviationMapping,
+} from '@/domain/receiptParser';
 import {
   mergeOfflineSavedStores,
   normalizeSavedStoresSelection,
@@ -193,7 +200,25 @@ type Action =
   | { type: 'stores/setPrimary'; id: string | null }
   | { type: 'trips/add'; trip: ShoppingTrip }
   | { type: 'trips/clear' }
-  | { type: 'storePrefs/set'; prefs: StorePreferences };
+  | { type: 'storePrefs/set'; prefs: StorePreferences }
+  | {
+      type: 'receipt/import';
+      batchId: string;
+      fingerprint: string;
+      storeId?: string;
+      storeName?: string;
+      shoppedAt: string;
+      totalSpend?: number;
+      currency: ReceiptCurrency;
+      items: {
+        rawName: string;
+        name: string;
+        category: InventoryItem['category'];
+        quantity: number;
+        unitPrice?: number;
+      }[];
+      allowDuplicate?: boolean;
+    };
 
 /**
  * Builds an inventory event. `sourceId` defaults to the event id so the
@@ -226,6 +251,9 @@ function reducer(state: AppState, action: Action): AppState {
         savedStores: normalizeSavedStoresSelection(action.state.savedStores ?? []),
         shoppingTrips: action.state.shoppingTrips ?? [],
         storePrefs: action.state.storePrefs ?? { ...DEFAULT_STORE_PREFS },
+        receiptAbbrevMap: action.state.receiptAbbrevMap ?? {},
+        priceHistory: action.state.priceHistory ?? [],
+        importedReceiptFingerprints: action.state.importedReceiptFingerprints ?? [],
       };
     case 'state/resetDemo':
       return preserveSavedStoresOnReset(state, action.state);
@@ -523,6 +551,109 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, shoppingTrips: [] };
     case 'storePrefs/set':
       return { ...state, storePrefs: action.prefs };
+    case 'receipt/import': {
+      const existingPrints = state.importedReceiptFingerprints ?? [];
+      // Idempotency guard: never import the same batchId or receipt fingerprint twice.
+      if (
+        state.purchases.some((p) => p.batchId === action.batchId) ||
+        (!action.allowDuplicate && isDuplicateReceipt(action.fingerprint, existingPrints))
+      ) {
+        return state;
+      }
+
+      // 1. Add purchased groceries to inventory.
+      let inventory = state.inventory;
+      for (const item of action.items) {
+        inventory = addInventoryItem(
+          inventory,
+          {
+            name: item.name,
+            category: item.category,
+            quantity: item.quantity,
+            location: defaultLocationFor(item.category),
+            staple: false,
+          },
+          genId,
+        );
+      }
+
+      // 2. Remove or mark matching shopping list items as fulfilled.
+      const boughtKeys = new Set(action.items.map((i) => normalizeIngredient(i.name)));
+      const shoppingList = state.shoppingList.filter(
+        (li) => !boughtKeys.has(normalizeIngredient(li.name)),
+      );
+
+      // 3. Create shopping trip (updates store preference history) when a store is named.
+      const tripId = action.storeName?.trim() ? genId() : undefined;
+      const shoppingTrips = tripId
+        ? [
+            ...(state.shoppingTrips ?? []),
+            buildShoppingTrip({
+              id: tripId,
+              batchId: action.batchId,
+              storeId: action.storeId,
+              storeName: action.storeName!.trim(),
+              items: action.items.map((i) => ({
+                name: i.name,
+                category: i.category,
+                quantity: i.quantity,
+              })),
+              totalSpend: action.totalSpend,
+              shoppedAt: action.shoppedAt,
+            }),
+          ]
+        : state.shoppingTrips ?? [];
+
+      // 4. Record purchase_history entries.
+      const newPurchases: Purchase[] = action.items.map((item) => ({
+        id: genId(),
+        name: item.name,
+        category: item.category,
+        quantity: item.quantity,
+        batchId: action.batchId,
+        storeId: action.storeId,
+        shoppingTripId: tripId,
+        unitPrice: item.unitPrice,
+        receiptFingerprint: action.fingerprint,
+        purchasedAt: action.shoppedAt,
+      }));
+
+      // 5. Record historical prices for items that have a confirmed unit price.
+      const newPriceEntries: PriceHistoryEntry[] = action.items
+        .filter((item) => item.unitPrice !== undefined && item.unitPrice > 0)
+        .map((item) => ({
+          id: genId(),
+          itemName: item.name,
+          normalizedName: normalizeIngredient(item.name),
+          category: item.category,
+          unitPrice: item.unitPrice!,
+          currency: action.currency,
+          storeId: action.storeId,
+          storeName: action.storeName?.trim() || undefined,
+          recordedAt: action.shoppedAt,
+        }));
+
+      // 6. Learn user-confirmed abbreviation mappings locally.
+      let receiptAbbrevMap = state.receiptAbbrevMap ?? {};
+      for (const item of action.items) {
+        receiptAbbrevMap = learnAbbreviationMapping(receiptAbbrevMap, item.rawName, item.name);
+      }
+
+      const importedReceiptFingerprints = existingPrints.includes(action.fingerprint)
+        ? existingPrints
+        : [...existingPrints.slice(-199), action.fingerprint];
+
+      return {
+        ...state,
+        inventory,
+        shoppingList,
+        purchases: [...state.purchases, ...newPurchases],
+        shoppingTrips,
+        priceHistory: [...(state.priceHistory ?? []), ...newPriceEntries],
+        receiptAbbrevMap,
+        importedReceiptFingerprints,
+      };
+    }
     default:
       return state;
   }
@@ -636,6 +767,24 @@ export interface AppStore {
   setPrimaryStore: (id: string | null) => void;
   setStorePrefs: (prefs: StorePreferences) => void;
   clearShoppingHistory: () => void;
+  /** Transactionally & idempotently imports a confirmed receipt into inventory,
+   * shopping list, purchase history, store trips, price history, and learned abbreviations. */
+  confirmReceiptImport: (params: {
+    fingerprint: string;
+    storeId?: string;
+    storeName?: string;
+    transactionDate?: string;
+    totalSpend?: number;
+    currency: ReceiptCurrency;
+    items: {
+      rawName: string;
+      name: string;
+      category: InventoryItem['category'];
+      quantity: number;
+      unitPrice?: number;
+    }[];
+    allowDuplicate?: boolean;
+  }) => { imported: boolean; duplicateReason?: string; addedCount: number };
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -1121,6 +1270,96 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPrimaryStore: (id) => dispatch({ type: 'stores/setPrimary', id }),
       setStorePrefs: (prefs) => dispatch({ type: 'storePrefs/set', prefs }),
       clearShoppingHistory: () => dispatch({ type: 'trips/clear' }),
+      confirmReceiptImport: (params) => {
+        const current = stateRef.current;
+        const cleanItems = params.items.filter(
+          (i) => i.name.trim().length > 0 && i.quantity > 0,
+        );
+        if (cleanItems.length === 0) {
+          return { imported: false, addedCount: 0 };
+        }
+
+        if (!params.allowDuplicate) {
+          if (
+            isDuplicateReceipt(
+              params.fingerprint,
+              current.importedReceiptFingerprints ?? [],
+            )
+          ) {
+            return {
+              imported: false,
+              duplicateReason: 'This receipt was already imported.',
+              addedCount: 0,
+            };
+          }
+          const manualDup = findDuplicateManualPurchase(
+            {
+              storeName: params.storeName,
+              transactionDate: params.transactionDate,
+              total: params.totalSpend,
+              items: cleanItems.map((i, idx) => ({
+                id: String(idx),
+                rawName: i.rawName,
+                name: i.name,
+                category: i.category,
+                quantity: i.quantity,
+                unitPrice: i.unitPrice,
+                lineTotal: i.unitPrice !== undefined ? i.unitPrice * i.quantity : undefined,
+              })),
+            },
+            current.purchases,
+            current.shoppingTrips ?? [],
+          );
+          if (manualDup.isDuplicate) {
+            return {
+              imported: false,
+              duplicateReason:
+                manualDup.reason ?? 'A matching purchase was already recorded.',
+              addedCount: 0,
+            };
+          }
+        }
+
+        const batchId = newBatchId();
+        const shoppedAt = params.transactionDate
+          ? new Date(`${params.transactionDate}T12:00:00.000Z`).toISOString()
+          : new Date().toISOString();
+
+        dispatch({
+          type: 'receipt/import',
+          batchId,
+          fingerprint: params.fingerprint,
+          storeId: params.storeId,
+          storeName: params.storeName,
+          shoppedAt,
+          totalSpend: params.totalSpend,
+          currency: params.currency,
+          items: cleanItems,
+          allowDuplicate: params.allowDuplicate,
+        });
+
+        if (!isGuest && userId) {
+          const boughtKeys = new Set(cleanItems.map((i) => normalizeIngredient(i.name)));
+          const matchedListIds = current.shoppingList
+            .filter((li) => boughtKeys.has(normalizeIngredient(li.name)))
+            .map((li) => li.id);
+          recordPurchaseBatch(
+            batchId,
+            cleanItems.map((i) => ({
+              id: genId(),
+              name: i.name,
+              category: i.category,
+              quantity: i.quantity,
+              location: defaultLocationFor(i.category),
+            })),
+            matchedListIds,
+          )
+            .then(() => setSyncError(false))
+            .catch(() => setSyncError(true));
+        }
+
+        return { imported: true, addedCount: cleanItems.length };
+      },
       resetData: () => dispatch({ type: 'state/resetDemo', state: seedState() }),
     }),
     [state, userId, isGuest, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],

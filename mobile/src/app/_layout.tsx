@@ -66,6 +66,10 @@ function RootNavigator() {
           options={{ headerShown: false }}
         />
         <Stack.Screen
+          name="scan-receipt"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
           name="dev-simulator"
           options={{ headerShown: false }}
         />

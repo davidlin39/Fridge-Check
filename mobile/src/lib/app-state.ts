@@ -14,6 +14,7 @@ import type {
   MealPlan,
   PredictionPrefs,
   PredictionSnapshot,
+  PriceHistoryEntry,
   Purchase,
   SavedStore,
   ScanRecord,
@@ -38,6 +39,12 @@ export interface AppState {
   savedStores: SavedStore[];
   shoppingTrips: ShoppingTrip[];
   storePrefs: StorePreferences;
+  /** Locally learned grocery receipt abbreviation -> product name mappings. */
+  receiptAbbrevMap?: Record<string, string>;
+  /** Local historical item prices recorded from confirmed receipts. */
+  priceHistory?: PriceHistoryEntry[];
+  /** Fingerprints of already-imported receipts for idempotent duplicate prevention. */
+  importedReceiptFingerprints?: string[];
 }
 
 export const emptyState = (): AppState => ({
@@ -63,6 +70,9 @@ export const emptyState = (): AppState => ({
   savedStores: [],
   shoppingTrips: [],
   storePrefs: { ...DEFAULT_STORE_PREFS },
+  receiptAbbrevMap: {},
+  priceHistory: [],
+  importedReceiptFingerprints: [],
 });
 
 /** True when a snapshot has no user data worth migrating or caching. */
@@ -94,5 +104,8 @@ export function preserveSavedStoresOnReset(current: AppState, seed: AppState): A
     savedStores: current.savedStores ?? [],
     shoppingTrips: current.shoppingTrips ?? [],
     storePrefs: current.storePrefs ?? { ...DEFAULT_STORE_PREFS },
+    receiptAbbrevMap: current.receiptAbbrevMap ?? {},
+    priceHistory: current.priceHistory ?? [],
+    importedReceiptFingerprints: current.importedReceiptFingerprints ?? [],
   };
 }
