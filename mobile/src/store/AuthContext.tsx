@@ -18,6 +18,7 @@ import type { Session } from '@supabase/supabase-js';
 import { authCallbackUrl, resetPasswordUrl } from '@/lib/auth-links';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { clearLocalStateForSignOut } from '@/lib/local-state';
+import { clearRecipeSessionCache } from '@/services/recipes';
 
 export const GUEST_USER_ID = 'guest-demo';
 
@@ -115,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return data.session ? 'signed-in' : 'confirm-email';
       },
       signOut: async () => {
+        clearRecipeSessionCache();
         await clearLocalStateForSignOut();
         if (guestActive) {
           guestActive = false;

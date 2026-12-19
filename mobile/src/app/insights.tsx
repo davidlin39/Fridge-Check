@@ -75,7 +75,12 @@ export default function InsightsScreen() {
 
   const submitManualPrice = () => {
     const cleanName = mpName.trim();
-    const parsed = Number.parseFloat(mpPrice.replace(/[^0-9.]/g, ''));
+    // Support decimal comma inputs like "4,99" as 4.99 without turning them into 499.
+    const normalizedPriceStr =
+      mpPrice.includes(',') && !mpPrice.includes('.')
+        ? mpPrice.replace(',', '.')
+        : mpPrice.replace(/,/g, '');
+    const parsed = Number.parseFloat(normalizedPriceStr.replace(/[^0-9.]/g, ''));
     if (!cleanName || !Number.isFinite(parsed) || parsed <= 0) return;
     const inferred = inferItemDefaults(cleanName);
     recordManualPrice({

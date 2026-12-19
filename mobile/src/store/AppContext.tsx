@@ -277,11 +277,29 @@ function reducer(state: AppState, action: Action): AppState {
         savedStores: normalizeSavedStoresSelection(action.state.savedStores ?? []),
         shoppingTrips: action.state.shoppingTrips ?? [],
         storePrefs: action.state.storePrefs ?? { ...DEFAULT_STORE_PREFS },
-        receiptAbbrevMap: action.state.receiptAbbrevMap ?? {},
-        priceHistory: action.state.priceHistory ?? [],
-        substitutionFeedback: action.state.substitutionFeedback ?? [],
-        availabilityObservations: action.state.availabilityObservations ?? [],
-        importedReceiptFingerprints: action.state.importedReceiptFingerprints ?? [],
+        // Preserve local-only receipt/price history when remote state does not carry them.
+        receiptAbbrevMap:
+          action.state.receiptAbbrevMap && Object.keys(action.state.receiptAbbrevMap).length > 0
+            ? action.state.receiptAbbrevMap
+            : state.receiptAbbrevMap ?? {},
+        priceHistory:
+          action.state.priceHistory && action.state.priceHistory.length > 0
+            ? action.state.priceHistory
+            : state.priceHistory ?? [],
+        substitutionFeedback:
+          action.state.substitutionFeedback && action.state.substitutionFeedback.length > 0
+            ? action.state.substitutionFeedback
+            : state.substitutionFeedback ?? [],
+        availabilityObservations:
+          action.state.availabilityObservations &&
+          action.state.availabilityObservations.length > 0
+            ? action.state.availabilityObservations
+            : state.availabilityObservations ?? [],
+        importedReceiptFingerprints:
+          action.state.importedReceiptFingerprints &&
+          action.state.importedReceiptFingerprints.length > 0
+            ? action.state.importedReceiptFingerprints
+            : state.importedReceiptFingerprints ?? [],
       };
     case 'state/resetDemo':
       return preserveSavedStoresOnReset(state, action.state);
@@ -605,11 +623,22 @@ function reducer(state: AppState, action: Action): AppState {
         );
       }
 
-      // 2. Remove or mark matching shopping list items as fulfilled.
-      const boughtKeys = new Set(action.items.map((i) => normalizeIngredient(i.name)));
-      const shoppingList = state.shoppingList.filter(
-        (li) => !boughtKeys.has(normalizeIngredient(li.name)),
-      );
+      // 2. Subtract purchased quantities from matching shopping list items (preserve partial remainder).
+      const boughtQtyByKey = new Map<string, number>();
+      for (const item of action.items) {
+        const k = normalizeIngredient(item.name);
+        boughtQtyByKey.set(k, (boughtQtyByKey.get(k) ?? 0) + Math.max(1, item.quantity));
+      }
+      const shoppingList: typeof state.shoppingList = [];
+      for (const li of state.shoppingList) {
+        const k = normalizeIngredient(li.name);
+        const bought = boughtQtyByKey.get(k);
+        if (!bought) {
+          shoppingList.push(li);
+        } else if (li.quantity > bought) {
+          shoppingList.push({ ...li, quantity: li.quantity - bought });
+        }
+      }
 
       // 3. Create shopping trip (updates store preference history) when a store is named.
       const tripId = action.storeName?.trim() ? genId() : undefined;
@@ -707,19 +736,41 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         priceHistory: [...(state.priceHistory ?? []), action.entry],
       };
-    case 'substitution/accept':
+    case 'substitution/accept': {
+      const target = state.shoppingList.find((li) => li.id === action.itemId);
+      const nextQty = action.newQuantity ?? target?.quantity ?? 1;
+      const repKey = normalizeIngredient(action.replacementName);
+      // Merge into any existing unchecked row with the same name so cloud sync
+      // never violates the unique unchecked-name index, and always uncheck.
+      const existingUnchecked = state.shoppingList.find(
+        (li) => li.id !== action.itemId && !li.checked && normalizeIngredient(li.name) === repKey,
+      );
+      const nextList = existingUnchecked
+        ? state.shoppingList
+            .filter((li) => li.id !== action.itemId)
+            .map((li) =>
+              li.id === existingUnchecked.id
+                ? {
+                    ...li,
+                    quantity: li.quantity + nextQty,
+                    reason: `Substituted for ${action.originalName}`,
+                  }
+                : li,
+            )
+        : state.shoppingList.map((li) =>
+            li.id === action.itemId
+              ? {
+                  ...li,
+                  name: action.replacementName,
+                  quantity: nextQty,
+                  checked: false,
+                  reason: `Substituted for ${action.originalName}`,
+                }
+              : li,
+          );
       return {
         ...state,
-        shoppingList: state.shoppingList.map((li) =>
-          li.id === action.itemId
-            ? {
-                ...li,
-                name: action.replacementName,
-                quantity: action.newQuantity ?? li.quantity,
-                reason: `Substituted for ${action.originalName}`,
-              }
-            : li,
-        ),
+        shoppingList: nextList,
         substitutionFeedback: recordSubstitutionDecision(
           state.substitutionFeedback ?? [],
           {
@@ -730,6 +781,7 @@ function reducer(state: AppState, action: Action): AppState {
           },
         ),
       };
+    }
     case 'substitution/reject':
       return {
         ...state,

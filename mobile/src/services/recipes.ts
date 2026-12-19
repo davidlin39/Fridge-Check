@@ -28,11 +28,17 @@ function cacheKey(userId: string) {
 }
 
 function requestKey(input: GenerateMealInput): string {
-  const tags = [...(input.dietary ?? [])].sort().join(',');
+  const tags = [...(input.dietary ?? [])].map((t) => t.trim().toLowerCase()).sort().join(',');
+  const excl = [...(input.exclude ?? [])]
+    .map((e) => normalizeIngredient(e))
+    .filter(Boolean)
+    .sort()
+    .join(',');
   return [
     normalizeIngredient(input.request),
     input.servings ?? 4,
     tags,
+    excl,
     input.maxMinutes ?? '',
   ].join('|');
 }
@@ -109,20 +115,28 @@ async function generateDemoMeal(input: GenerateMealInput, key: string): Promise<
   };
 }
 
-/** In-flight dedupe + session cache so identical taps don't refire. */
+/** Per-account in-flight dedupe + session cache so identical taps don't refire or leak across users. */
 const sessionCache = new Map<string, Meal>();
 const inflight = new Map<string, Promise<Meal>>();
 
+/** Clears in-memory cached recipes (call on sign-out to guarantee zero cross-account leakage). */
+export function clearRecipeSessionCache(): void {
+  sessionCache.clear();
+  inflight.clear();
+}
+
 /**
  * Generates a recipe for a dish/natural-language request. Checks the
- * session map → AsyncStorage cache → backend. Throws ApiError on failure.
+ * per-user session map → per-user AsyncStorage cache → backend. Throws ApiError on failure.
  */
 export async function generateRecipe(input: GenerateMealInput): Promise<Meal> {
+  const userId = (await activeUserId()) ?? 'anonymous';
   const key = requestKey(input);
-  const hit = sessionCache.get(key);
+  const scopedKey = `${userId}:${key}`;
+  const hit = sessionCache.get(scopedKey);
   if (hit) return hit;
 
-  const pending = inflight.get(key);
+  const pending = inflight.get(scopedKey);
   if (pending) return pending;
 
   const task = (async () => {
@@ -130,12 +144,12 @@ export async function generateRecipe(input: GenerateMealInput): Promise<Meal> {
       (m) => m.cacheKey === key,
     );
     if (stored) {
-      sessionCache.set(key, stored);
+      sessionCache.set(scopedKey, stored);
       return stored;
     }
     if (isGuestSession()) {
       const demo = await generateDemoMeal(input, key);
-      sessionCache.set(key, demo);
+      sessionCache.set(scopedKey, demo);
       await persistCache(demo);
       return demo;
     }
@@ -158,15 +172,15 @@ export async function generateRecipe(input: GenerateMealInput): Promise<Meal> {
       })),
       instructions: payload.instructions,
     };
-    sessionCache.set(key, meal);
+    sessionCache.set(scopedKey, meal);
     await persistCache(meal);
     return meal;
   })();
 
-  inflight.set(key, task);
+  inflight.set(scopedKey, task);
   try {
     return await task;
   } finally {
-    inflight.delete(key);
+    inflight.delete(scopedKey);
   }
 }

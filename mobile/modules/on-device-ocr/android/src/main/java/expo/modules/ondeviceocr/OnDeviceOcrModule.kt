@@ -64,10 +64,8 @@ class OnDeviceOcrModule : Module() {
               }
             }
 
-            rawLines.sortWith { a, b ->
-              val tol = max(0.012, min(a.height, b.height) * 0.55)
-              if (abs(a.y - b.y) <= tol) a.x.compareTo(b.x) else a.y.compareTo(b.y)
-            }
+            // Strict weak ordering avoids TimSort IllegalArgumentException on slanted receipts.
+            rawLines.sortWith(compareBy<BoxLine>({ it.y }, { it.x }))
 
             val mergedRows = mutableListOf<MutableList<BoxLine>>()
             for (line in rawLines) {
@@ -81,6 +79,9 @@ class OnDeviceOcrModule : Module() {
                 }
               }
               mergedRows.add(mutableListOf(line))
+            }
+            for (row in mergedRows) {
+              row.sortBy { it.x }
             }
 
             val linesOut = mutableListOf<Map<String, Any>>()

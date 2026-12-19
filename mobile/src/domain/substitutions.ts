@@ -232,10 +232,15 @@ export function findSubstitutionsForItem(
     return est ? { cents: est.latestUnitCents, currency: est.currency } : {};
   };
 
+  // Enforce dietary exclusions on historical brand/size candidates too (never bypass dairy-free, vegan, etc.)
+  const itemViolatesDiet = violatesDietaryPrefs([], ['unknown'], options.dietary);
+
   // ── Tier 1: Same product in a different package size (from user's price history) ──
-  const sameItemHistory = priceHistory.filter(
-    (e) => normalizeIngredient(e.normalizedName || e.itemName) === origKey,
-  );
+  const sameItemHistory = itemViolatesDiet
+    ? []
+    : priceHistory.filter(
+        (e) => normalizeIngredient(e.normalizedName || e.itemName) === origKey,
+      );
   const seenSizes = new Set<string>();
   for (const entry of sameItemHistory) {
     if (!entry.packageSize || !entry.unit || entry.unit === 'item') continue;

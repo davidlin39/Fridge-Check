@@ -1,28 +1,28 @@
 """Fridge Check API.
 
 Endpoints:
-  GET  /health              — liveness check (unauthenticated)
+  GET  /health              — liveness + AI availability check (unauthenticated)
   POST /api/scan/fridge     — fridge/pantry photo(s) → detected grocery items
   POST /api/scan/recipe     — recipe screenshot(s) → structured recipe
   POST /api/meals/generate  — dish request → generated recipe (no images)
 
-Every /api/* endpoint requires a valid Supabase access token (Bearer
-header). Configuration is environment-driven (see app/config.py): in
-production the service refuses to boot without the required keys, CORS is
-restricted to explicit browser origins (native apps send no Origin header
-and are unaffected), uploads are size/format/dimension-checked, OpenAI
-calls run off the event loop with a hard timeout, and per-user per-minute
-+ per-day AI limits apply — the daily quota is persisted atomically via
-Supabase so restarts and retries can't reset or race it.
-
-Uploaded images are validated, optimized, held in memory, and discarded —
-never stored, logged, or sent anywhere but the model call. No tokens, API
-keys, or user data are logged.
+Cost & abuse protections:
+- Server-side emergency kill switch (`AI_ENABLED=false`) blocks all OpenAI calls.
+- Per-user per-minute rate limit + transactional persistent per-user and
+  app-wide daily/monthly limits enforced BEFORE invoking OpenAI.
+- Per-user payload-hash in-flight deduplication and 60s idempotency cache
+  prevent accidental duplicate OpenAI calls on double-taps or client retries.
+- Uploaded images are validated, optimized, held in memory, and discarded —
+  never stored, logged, or sent anywhere but the model call.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import time
+from typing import Any, Callable, TypeVar
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Request, UploadFile
@@ -31,7 +31,7 @@ from fastapi.responses import JSONResponse
 
 from app.auth import current_user
 from app.config import get_settings
-from app.images import prepare_images
+from app.images import PreparedImage, prepare_images
 from app.ratelimit import limiter
 from app.schemas import (
     FridgeScanResponse,
@@ -47,7 +47,7 @@ load_dotenv()
 settings = get_settings()
 settings.validate()  # fail fast — a misconfigured deploy must not boot
 
-app = FastAPI(title="Fridge Check API", version="0.8.0")
+app = FastAPI(title="Fridge Check API", version="0.9.0")
 
 # Browser CORS: explicit origins only in production (native mobile apps
 # send no Origin header, so a locked-down/empty list does not affect them).
@@ -57,6 +57,64 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+T = TypeVar("T")
+_IDEMPOTENCY_TTL_SECONDS = 60.0
+_MAX_CACHE_ENTRIES = 256
+_inflight: dict[str, asyncio.Task[Any]] = {}
+_recent_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _prune_cache(now: float) -> None:
+    expired = [k for k, (exp, _) in _recent_cache.items() if exp <= now]
+    for k in expired:
+        _recent_cache.pop(k, None)
+    if len(_recent_cache) > _MAX_CACHE_ENTRIES:
+        oldest = sorted(_recent_cache.items(), key=lambda kv: kv[1][0])[
+            : len(_recent_cache) - _MAX_CACHE_ENTRIES
+        ]
+        for k, _ in oldest:
+            _recent_cache.pop(k, None)
+
+
+def _images_digest(prepared: list[PreparedImage]) -> str:
+    h = hashlib.sha256()
+    for img in prepared:
+        h.update(img.media_type.encode())
+        h.update(img.data)
+    return h.hexdigest()
+
+
+async def _run_deduped_ai(
+    user_id: str,
+    endpoint: str,
+    payload_digest: str,
+    fn: Callable[[], T],
+) -> T:
+    """Deduplicate identical in-flight and recent (60s) AI requests per user."""
+    key = f"{user_id}:{endpoint}:{payload_digest}"
+    now = time.monotonic()
+    _prune_cache(now)
+
+    cached = _recent_cache.get(key)
+    if cached and cached[0] > now:
+        return cached[1]
+
+    existing = _inflight.get(key)
+    if existing is not None:
+        return await existing
+
+    # Check kill switch, rate limit, and transactional quotas BEFORE model call.
+    await _guard_ai_request(user_id)
+
+    task: asyncio.Task[T] = asyncio.create_task(asyncio.to_thread(fn))
+    _inflight[key] = task
+    try:
+        result = await task
+        _recent_cache[key] = (time.monotonic() + _IDEMPOTENCY_TTL_SECONDS, result)
+        return result
+    finally:
+        _inflight.pop(key, None)
 
 
 @app.middleware("http")
@@ -81,14 +139,14 @@ async def safe_error_handler(request: Request, exc: Exception) -> JSONResponse:
 
 
 async def _guard_ai_request(user_id: str) -> None:
-    """Per-minute burst limit + persistent daily quota, counted first."""
+    """Per-minute burst limit + kill switch + persistent per-user/app-wide quotas."""
     limiter.check(user_id)
     await usage.check_and_increment(user_id)
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, Any]:
+    return {"status": "ok", "ai_enabled": get_settings().ai_enabled}
 
 
 @app.post("/api/scan/fridge", response_model=FridgeScanResponse)
@@ -96,9 +154,13 @@ async def scan_fridge(
     images: list[UploadFile] = File(...),
     user_id: str = Depends(current_user),
 ) -> FridgeScanResponse:
-    await _guard_ai_request(user_id)
     prepared = await prepare_images(images)
-    return await asyncio.to_thread(detect_fridge_items, prepared)
+    return await _run_deduped_ai(
+        user_id,
+        "scan_fridge",
+        _images_digest(prepared),
+        lambda: detect_fridge_items(prepared),
+    )
 
 
 @app.post("/api/scan/recipe", response_model=RecipeScanResponse)
@@ -106,9 +168,13 @@ async def scan_recipe(
     images: list[UploadFile] = File(...),
     user_id: str = Depends(current_user),
 ) -> RecipeScanResponse:
-    await _guard_ai_request(user_id)
     prepared = await prepare_images(images)
-    return await asyncio.to_thread(extract_recipe, prepared)
+    return await _run_deduped_ai(
+        user_id,
+        "scan_recipe",
+        _images_digest(prepared),
+        lambda: extract_recipe(prepared),
+    )
 
 
 @app.post("/api/meals/generate", response_model=GeneratedRecipe)
@@ -116,5 +182,12 @@ async def generate_meal(
     body: MealGenerateRequest,
     user_id: str = Depends(current_user),
 ) -> GeneratedRecipe:
-    await _guard_ai_request(user_id)
-    return await asyncio.to_thread(generate_recipe, body)
+    digest = hashlib.sha256(
+        json.dumps(body.model_dump(), sort_keys=True).encode()
+    ).hexdigest()
+    return await _run_deduped_ai(
+        user_id,
+        "meals_generate",
+        digest,
+        lambda: generate_recipe(body),
+    )
