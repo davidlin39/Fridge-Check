@@ -29,6 +29,7 @@ import {
 import { CategoryIcon } from '@/components/category-icon';
 import { CookConfirm } from '@/components/cook-confirm';
 import { PlanPicker } from '@/components/plan-picker';
+import { RecipeInstructions } from '@/components/recipe-instructions';
 import { Screen } from '@/components/screen';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -295,7 +296,12 @@ export default function MealsScreen() {
               <Pressable
                 key={t.key}
                 accessibilityRole="button"
-                onPress={() => setTab(t.key)}
+                onPress={() => {
+                  setTab(t.key);
+                  setMeal(null);
+                  setConfirmCook(false);
+                  setPlanPicker(false);
+                }}
                 style={[styles.segment, tab === t.key && styles.segmentActive]}>
                 <Text style={[styles.segmentText, tab === t.key && styles.segmentTextActive]}>
                   {t.label}
@@ -528,16 +534,12 @@ function DetailCard({
           {total > 0 ? ` · ~${total}m total` : ''} · scaled for {servings}
         </Text>
 
-        {instructions.length > 0 && (
-          <View style={styles.instructions}>
-            <Text style={[styles.instructionsTitle, { color: theme.text }]}>Instructions</Text>
-            {instructions.map((step, i) => (
-              <Text key={i} style={[styles.instructionStep, { color: theme.textSecondary }]}>
-                {i + 1}. {step}
-              </Text>
-            ))}
-          </View>
-        )}
+        <View style={styles.ingredientsHeader}>
+          <Text style={[styles.sectionHeaderTitle, { color: theme.text }]}>Ingredients</Text>
+          <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
+            {rows.length} item{rows.length === 1 ? '' : 's'}
+          </Text>
+        </View>
 
         {rows.map((r) => {
           const isOnList =
@@ -564,6 +566,14 @@ function DetailCard({
             </View>
           );
         })}
+
+        {instructions.length > 0 && (
+          <RecipeInstructions
+            key={meal.id}
+            steps={instructions}
+            source={meal.source}
+          />
+        )}
 
         {planPicker && (
           <PlanPicker
@@ -916,7 +926,9 @@ function MealHero({ id }: { id: string }) {
         />
       ) : (
         <View style={styles.heroFallback}>
-          <Ionicons name="restaurant" size={34} color={Brand.green300} />
+          <View style={styles.heroFallbackIcon}>
+            <Ionicons name="restaurant" size={30} color={Brand.green100} />
+          </View>
         </View>
       )}
     </View>
@@ -1133,7 +1145,15 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0E1713',
+    backgroundColor: Brand.green900,
+  },
+  heroFallbackIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   planBody: {
     padding: Spacing.three,
@@ -1174,20 +1194,15 @@ const styles = StyleSheet.create({
     minWidth: 68,
     textAlign: 'center',
   },
-  instructions: {
-    gap: 4,
-    backgroundColor: '#EFF5EE',
-    borderRadius: Radius.sm,
-    padding: Spacing.two + 4,
+  ingredientsHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginTop: Spacing.one,
   },
-  instructionsTitle: {
-    fontSize: 13,
+  sectionHeaderTitle: {
+    fontSize: 15,
     fontWeight: '700',
-    marginBottom: 2,
-  },
-  instructionStep: {
-    fontSize: 13,
-    lineHeight: 18,
   },
   ingredientRow: {
     flexDirection: 'row',
