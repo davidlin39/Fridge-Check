@@ -59,6 +59,29 @@ npx expo start
 Then scan the QR code with **Expo Go** (iOS/Android), or press `i` / `a` for a
 simulator/emulator, or `w` for web.
 
+## Nearby Grocery Store Discovery (Development Build & Expo Go Fallback)
+
+In-app nearby store search on iOS uses Apple's native `MKLocalSearch` via the
+local Expo module in `modules/apple-mapkit-search/` (zero paid APIs or billing
+accounts). Because Expo Go only bundles standard Expo SDK native modules,
+running in-app MapKit search requires an iOS development build:
+
+```bash
+cd mobile
+# Local iOS simulator / device development build (requires macOS + Xcode)
+npx expo run:ios
+
+# Or build an iOS development client in the cloud with EAS
+npx eas-cli@latest build --profile development --platform ios
+```
+
+**Graceful fallback (Expo Go, Android, and Web):** If the local Apple MapKit
+native module is unavailable (such as inside Expo Go, on Android, or on Web),
+the **Nearby Stores** screen automatically falls back to manual store entry,
+saved/favorite stores, and a one-tap **Browse in Maps / Directions** handoff to
+the platform's installed Maps app. Location permission is foreground-only and
+requested only when the user taps **Use current location**.
+
 ## Checks
 
 ```bash

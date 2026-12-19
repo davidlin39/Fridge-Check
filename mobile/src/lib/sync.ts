@@ -39,6 +39,8 @@ import {
   scanToRow,
   snapshotFromRow,
   snapshotToRow,
+  storeFromRow,
+  storeToRow,
   type RemoteIds,
 } from '@/lib/row-map';
 import { DEFAULT_PREDICTION_PREFS } from '@/domain/predictions';
@@ -51,7 +53,7 @@ export { emptyRemoteIds, remoteIdsFromState, type RemoteIds };
 
 /** Fetches the full account state. Throws on network failure. */
 export async function loadRemoteState(): Promise<AppState> {
-  const [inv, list, scans, purchases, recipes, prefs, plans, cooks, dietary, events, predPrefs, snaps] =
+  const [inv, list, scans, purchases, recipes, prefs, plans, cooks, dietary, events, predPrefs, snaps, stores] =
     await Promise.all([
       supabase.from('inventory_items').select('*').order('added_at'),
       supabase.from('shopping_list_items').select('*').order('added_at'),
@@ -65,6 +67,7 @@ export async function loadRemoteState(): Promise<AppState> {
       supabase.from('inventory_events').select('*').order('occurred_at'),
       supabase.from('prediction_preferences').select('*').maybeSingle(),
       supabase.from('prediction_history').select('*').order('predicted_at'),
+      supabase.from('saved_stores').select('*').order('created_at', { ascending: false }),
     ]);
   const err =
     inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ??
@@ -84,6 +87,7 @@ export async function loadRemoteState(): Promise<AppState> {
     inventoryEvents: (events.data ?? []).map(eventFromRow),
     predictionPrefs: predPrefs.data ? predPrefsFromRow(predPrefs.data) : DEFAULT_PREDICTION_PREFS,
     predictionSnapshots: (snaps.data ?? []).map(snapshotFromRow),
+    savedStores: stores.error ? [] : (stores.data ?? []).map(storeFromRow),
   };
 }
 
@@ -99,7 +103,8 @@ export type TableName =
   | 'plans'
   | 'consumptions'
   | 'events'
-  | 'snapshots';
+  | 'snapshots'
+  | 'stores';
 
 interface TableSpec {
   table: string;
@@ -133,6 +138,10 @@ const TABLES: Record<TableName, TableSpec> = {
     table: 'prediction_history',
     toRow: snapshotToRow as TableSpec['toRow'],
     appendOnly: true,
+  },
+  stores: {
+    table: 'saved_stores',
+    toRow: storeToRow as TableSpec['toRow'],
   },
 };
 

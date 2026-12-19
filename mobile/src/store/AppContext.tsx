@@ -92,6 +92,13 @@ import {
   toggleListItem,
   type ListDraft,
 } from '@/domain/shoppingList';
+import {
+  selectSavedStore,
+  setSavedStoreLabel,
+  toggleFavoriteSavedStore,
+  upsertSavedStore,
+  type SaveStoreDraft,
+} from '@/domain/stores';
 import type { AppState } from '@/lib/app-state';
 import {
   emptyState,
@@ -167,7 +174,12 @@ type Action =
       consumption: MealConsumption;
       deductions: Deduction[];
     }
-  | { type: 'dietary/set'; prefs: DietaryPrefs };
+  | { type: 'dietary/set'; prefs: DietaryPrefs }
+  | { type: 'stores/save'; draft: SaveStoreDraft }
+  | { type: 'stores/select'; id: string }
+  | { type: 'stores/favorite'; id: string }
+  | { type: 'stores/label'; id: string; label: string }
+  | { type: 'stores/remove'; id: string };
 
 /**
  * Builds an inventory event. `sourceId` defaults to the event id so the
@@ -195,7 +207,7 @@ function makeEvent(
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'state/hydrate':
-      return action.state;
+      return { ...action.state, savedStores: action.state.savedStores ?? [] };
     case 'inventory/add': {
       const inventory = addInventoryItem(state.inventory, action.draft, genId);
       // A manual add restocks without a purchase record → a positive
@@ -441,6 +453,31 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case 'dietary/set':
       return { ...state, dietary: action.prefs };
+    case 'stores/save':
+      return {
+        ...state,
+        savedStores: upsertSavedStore(state.savedStores ?? [], action.draft, genId),
+      };
+    case 'stores/select':
+      return {
+        ...state,
+        savedStores: selectSavedStore(state.savedStores ?? [], action.id),
+      };
+    case 'stores/favorite':
+      return {
+        ...state,
+        savedStores: toggleFavoriteSavedStore(state.savedStores ?? [], action.id),
+      };
+    case 'stores/label':
+      return {
+        ...state,
+        savedStores: setSavedStoreLabel(state.savedStores ?? [], action.id, action.label),
+      };
+    case 'stores/remove':
+      return {
+        ...state,
+        savedStores: (state.savedStores ?? []).filter((s) => s.id !== action.id),
+      };
     default:
       return state;
   }
@@ -467,6 +504,7 @@ const seedState = (): AppState => ({
     notificationsEnabled: false,
   },
   predictionSnapshots: [],
+  savedStores: [],
 });
 
 export interface AppStore {
@@ -539,6 +577,11 @@ export interface AppStore {
   cookMealNow: (meal: Meal, servings: number, overrides?: Deduction[]) => void;
   setDietaryPrefs: (prefs: DietaryPrefs) => void;
   setPredictionPrefs: (prefs: PredictionPrefs) => void;
+  saveStore: (draft: SaveStoreDraft) => void;
+  selectStore: (id: string) => void;
+  toggleFavoriteStore: (id: string) => void;
+  setStoreLabel: (id: string, label: string) => void;
+  removeSavedStore: (id: string) => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -641,6 +684,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(syncUserId, synced, remoteIds, 'consumptions', state.consumptions, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
+  useCollectionSync(syncUserId, synced, remoteIds, 'stores', state.savedStores, setSyncError);
 
   // Dietary + prediction preferences are single rows, not collections.
   useEffect(() => {
@@ -967,6 +1011,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await markMigrationDone();
         setMigrationOffer(false);
       },
+      saveStore: (draft) => dispatch({ type: 'stores/save', draft }),
+      selectStore: (id) => dispatch({ type: 'stores/select', id }),
+      toggleFavoriteStore: (id) => dispatch({ type: 'stores/favorite', id }),
+      setStoreLabel: (id, label) => dispatch({ type: 'stores/label', id, label }),
+      removeSavedStore: (id) => dispatch({ type: 'stores/remove', id }),
       resetData: () => dispatch({ type: 'state/hydrate', state: seedState() }),
     }),
     [state, userId, isGuest, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
@@ -988,7 +1037,17 @@ function useCollectionSync(
   userId: string | null,
   synced: React.MutableRefObject<boolean>,
   remoteIds: React.MutableRefObject<RemoteIds>,
-  collection: 'inventory' | 'list' | 'scans' | 'recipes' | 'prefs' | 'plans' | 'consumptions' | 'events' | 'snapshots',
+  collection:
+    | 'inventory'
+    | 'list'
+    | 'scans'
+    | 'recipes'
+    | 'prefs'
+    | 'plans'
+    | 'consumptions'
+    | 'events'
+    | 'snapshots'
+    | 'stores',
   items: { id: string }[],
   setSyncError: (v: boolean) => void,
 ) {

@@ -62,6 +62,10 @@ function RootNavigator() {
           options={{ headerShown: false }}
         />
         <Stack.Screen
+          name="nearby-stores"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
           name="dev-simulator"
           options={{ headerShown: false }}
         />

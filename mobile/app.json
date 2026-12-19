@@ -45,6 +45,14 @@
         {
           "cameraPermission": "Fridge Check needs camera access to scan your fridge."
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Fridge Check uses your location only when you search for nearby grocery stores.",
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false
+        }
       ]
     ],
     "experiments": {

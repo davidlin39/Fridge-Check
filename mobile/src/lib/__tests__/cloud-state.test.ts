@@ -76,7 +76,7 @@ describe('remote id tracking', () => {
       inventory: [inv], shoppingList: [li], scans: [sc], purchases: [pu],
       savedRecipes: [meal], preferences: [], mealPlans: [], consumptions: [],
       dietary: { tags: [] },
-      inventoryEvents: [], predictionSnapshots: [],
+      inventoryEvents: [], predictionSnapshots: [], savedStores: [],
       predictionPrefs: {
         shoppingDays: [6], coverageDays: 7, reminderDays: 3,
         safetyDays: 0, autoSuggest: true, notificationsEnabled: false,
