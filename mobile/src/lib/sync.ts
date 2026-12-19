@@ -45,6 +45,8 @@ import {
   storePrefsFromRow,
   storePrefsToRow,
   storeToRow,
+  subFeedbackFromRow,
+  subFeedbackToRow,
   tripFromRow,
   tripToRow,
   type RemoteIds,
@@ -75,6 +77,7 @@ export async function loadRemoteState(): Promise<AppState> {
     stores,
     trips,
     storePrefs,
+    subFeedback,
   ] = await Promise.all([
     supabase.from('inventory_items').select('*').order('added_at'),
     supabase.from('shopping_list_items').select('*').order('added_at'),
@@ -91,6 +94,7 @@ export async function loadRemoteState(): Promise<AppState> {
     supabase.from('saved_stores').select('*').order('created_at', { ascending: false }),
     supabase.from('shopping_trips').select('*').order('shopped_at', { ascending: false }),
     supabase.from('store_preferences').select('*').maybeSingle(),
+    supabase.from('substitution_feedback').select('*'),
   ]);
   const err =
     inv.error ?? list.error ?? scans.error ?? purchases.error ?? recipes.error ??
@@ -118,6 +122,9 @@ export async function loadRemoteState(): Promise<AppState> {
       !storePrefs.error && storePrefs.data
         ? storePrefsFromRow(storePrefs.data)
         : { ...DEFAULT_STORE_PREFS },
+    substitutionFeedback: subFeedback.error
+      ? []
+      : (subFeedback.data ?? []).map(subFeedbackFromRow),
   };
 }
 
@@ -135,7 +142,8 @@ export type TableName =
   | 'events'
   | 'snapshots'
   | 'stores'
-  | 'trips';
+  | 'trips'
+  | 'subFeedback';
 
 interface TableSpec {
   table: string;
@@ -177,6 +185,10 @@ const TABLES: Record<TableName, TableSpec> = {
   trips: {
     table: 'shopping_trips',
     toRow: tripToRow as TableSpec['toRow'],
+  },
+  subFeedback: {
+    table: 'substitution_feedback',
+    toRow: subFeedbackToRow as TableSpec['toRow'],
   },
 };
 

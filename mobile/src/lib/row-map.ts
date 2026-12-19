@@ -28,6 +28,7 @@ import type {
   StoreDistanceMiles,
   StorePreferences,
   StoreProvider,
+  SubstitutionFeedback,
 } from '@/domain/types';
 
 export const invToRow = (userId: string, it: InventoryItem) => ({
@@ -350,6 +351,27 @@ export const storePrefsFromRow = (r: Record<string, unknown>): StorePreferences 
       : DEFAULT_STORE_PREFS.maxDistanceMiles) as StoreDistanceMiles,
 });
 
+export const subFeedbackToRow = (userId: string, f: SubstitutionFeedback) => ({
+  id: f.id,
+  user_id: userId,
+  original_normalized: f.originalNormalized,
+  replacement_normalized: f.replacementNormalized,
+  accepted_count: f.acceptedCount,
+  rejected_count: f.rejectedCount,
+  last_decision: f.lastDecision,
+  updated_at: f.updatedAt,
+});
+
+export const subFeedbackFromRow = (r: Record<string, unknown>): SubstitutionFeedback => ({
+  id: r.id as string,
+  originalNormalized: r.original_normalized as string,
+  replacementNormalized: r.replacement_normalized as string,
+  acceptedCount: Number(r.accepted_count ?? 0),
+  rejectedCount: Number(r.rejected_count ?? 0),
+  lastDecision: r.last_decision === 'rejected' ? 'rejected' : 'accepted',
+  updatedAt: r.updated_at as string,
+});
+
 /** The set of row ids believed to exist remotely, per collection. */
 export interface RemoteIds {
   inventory: Set<string>;
@@ -364,6 +386,7 @@ export interface RemoteIds {
   snapshots: Set<string>;
   stores: Set<string>;
   trips: Set<string>;
+  subFeedback: Set<string>;
 }
 
 export const emptyRemoteIds = (): RemoteIds => ({
@@ -379,6 +402,7 @@ export const emptyRemoteIds = (): RemoteIds => ({
   snapshots: new Set(),
   stores: new Set(),
   trips: new Set(),
+  subFeedback: new Set(),
 });
 
 export function remoteIdsFromState(state: AppState): RemoteIds {
@@ -395,6 +419,7 @@ export function remoteIdsFromState(state: AppState): RemoteIds {
     snapshots: new Set((state.predictionSnapshots ?? []).map((i) => i.id)),
     stores: new Set((state.savedStores ?? []).map((i) => i.id)),
     trips: new Set((state.shoppingTrips ?? []).map((i) => i.id)),
+    subFeedback: new Set((state.substitutionFeedback ?? []).map((i) => i.id)),
   };
 }
 

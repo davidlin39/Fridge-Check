@@ -87,6 +87,7 @@ import {
 } from '@/domain/predictions';
 import { syncNotifications } from '@/lib/notifications';
 import { toMinorUnits } from '@/domain/priceIntelligence';
+import { recordSubstitutionDecision } from '@/domain/substitutions';
 import { detectionsToDrafts } from '@/domain/scan';
 import {
   adjustListQuantity,
@@ -223,6 +224,20 @@ type Action =
   | {
       type: 'price/record';
       entry: PriceHistoryEntry;
+    }
+  | {
+      type: 'substitution/accept';
+      itemId: string;
+      originalName: string;
+      replacementName: string;
+      newQuantity?: number;
+      feedbackId: string;
+    }
+  | {
+      type: 'substitution/reject';
+      originalName: string;
+      replacementName: string;
+      feedbackId: string;
     };
 
 /**
@@ -258,6 +273,7 @@ function reducer(state: AppState, action: Action): AppState {
         storePrefs: action.state.storePrefs ?? { ...DEFAULT_STORE_PREFS },
         receiptAbbrevMap: action.state.receiptAbbrevMap ?? {},
         priceHistory: action.state.priceHistory ?? [],
+        substitutionFeedback: action.state.substitutionFeedback ?? [],
         importedReceiptFingerprints: action.state.importedReceiptFingerprints ?? [],
       };
     case 'state/resetDemo':
@@ -667,6 +683,42 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         priceHistory: [...(state.priceHistory ?? []), action.entry],
       };
+    case 'substitution/accept':
+      return {
+        ...state,
+        shoppingList: state.shoppingList.map((li) =>
+          li.id === action.itemId
+            ? {
+                ...li,
+                name: action.replacementName,
+                quantity: action.newQuantity ?? li.quantity,
+                reason: `Substituted for ${action.originalName}`,
+              }
+            : li,
+        ),
+        substitutionFeedback: recordSubstitutionDecision(
+          state.substitutionFeedback ?? [],
+          {
+            id: action.feedbackId,
+            originalName: action.originalName,
+            replacementName: action.replacementName,
+            decision: 'accepted',
+          },
+        ),
+      };
+    case 'substitution/reject':
+      return {
+        ...state,
+        substitutionFeedback: recordSubstitutionDecision(
+          state.substitutionFeedback ?? [],
+          {
+            id: action.feedbackId,
+            originalName: action.originalName,
+            replacementName: action.replacementName,
+            decision: 'rejected',
+          },
+        ),
+      };
     default:
       return state;
   }
@@ -813,6 +865,18 @@ export interface AppStore {
     currency?: ReceiptCurrency;
     recordedAt?: string;
   }) => void;
+  /** Replaces a shopping list item after explicit user confirmation and records accepted feedback. */
+  acceptSubstitution: (params: {
+    itemId: string;
+    originalName: string;
+    replacementName: string;
+    newQuantity?: number;
+  }) => void;
+  /** Records a rejected substitution so it is demoted in future recommendations. */
+  rejectSubstitution: (params: {
+    originalName: string;
+    replacementName: string;
+  }) => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -933,6 +997,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(syncUserId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'stores', state.savedStores, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'trips', state.shoppingTrips, setSyncError);
+  useCollectionSync(
+    syncUserId,
+    synced,
+    remoteIds,
+    'subFeedback',
+    state.substitutionFeedback ?? [],
+    setSyncError,
+  );
 
   // Dietary + prediction preferences are single rows, not collections.
   useEffect(() => {
@@ -1414,6 +1486,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
           },
         });
       },
+      acceptSubstitution: (params) =>
+        dispatch({
+          type: 'substitution/accept',
+          itemId: params.itemId,
+          originalName: params.originalName,
+          replacementName: params.replacementName,
+          newQuantity: params.newQuantity,
+          feedbackId: genId(),
+        }),
+      rejectSubstitution: (params) =>
+        dispatch({
+          type: 'substitution/reject',
+          originalName: params.originalName,
+          replacementName: params.replacementName,
+          feedbackId: genId(),
+        }),
       resetData: () => dispatch({ type: 'state/resetDemo', state: seedState() }),
     }),
     [state, userId, isGuest, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
@@ -1446,7 +1534,8 @@ function useCollectionSync(
     | 'events'
     | 'snapshots'
     | 'stores'
-    | 'trips',
+    | 'trips'
+    | 'subFeedback',
   items: { id: string }[],
   setSyncError: (v: boolean) => void,
 ) {

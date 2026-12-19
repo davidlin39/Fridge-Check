@@ -1,0 +1,220 @@
+/**
+ * Curated offline grocery substitution database (110+ distinct common ingredients).
+ *
+ * Original culinary reference data — zero external API calls.
+ * - Quantity ratios are provided only where well-established (null when package/recipe-dependent).
+ * - Dietary attributes describe the generic ingredient only; packaged products vary by brand.
+ * - Potential allergens are always disclosed explicitly (and 'unknown' triggers extra confirmation).
+ */
+
+import type {
+  AllergenTag,
+  Category,
+  CookingContext,
+  DietaryAttribute,
+  SubstitutionConfidence,
+  SubstitutionRule,
+} from '@/domain/types';
+
+type CompactRule = [
+  original: string,
+  replacement: string,
+  category: Category,
+  tier: 'similar-category' | 'recipe-alternative',
+  quantityRatio: number | null,
+  ratioNote: string,
+  cookingContexts: CookingContext[],
+  avoidContexts: CookingContext[],
+  flavorDiff: string,
+  textureDiff: string,
+  dietaryAttributes: DietaryAttribute[],
+  potentialAllergens: AllergenTag[],
+  confidence: SubstitutionConfidence,
+];
+
+const V_GF_DF_NF: DietaryAttribute[] = ['vegan', 'vegetarian', 'gluten-free', 'dairy-free', 'nut-free'];
+const VEG_GF_NF: DietaryAttribute[] = ['vegetarian', 'gluten-free', 'nut-free'];
+const V_DF_NF: DietaryAttribute[] = ['vegan', 'vegetarian', 'dairy-free', 'nut-free'];
+const V_GF_DF: DietaryAttribute[] = ['vegan', 'vegetarian', 'gluten-free', 'dairy-free'];
+const GF_DF_NF: DietaryAttribute[] = ['gluten-free', 'dairy-free', 'nut-free'];
+
+const COMPACT_RULES: CompactRule[] = [
+  // ── Dairy & Eggs (16 ingredients) ────────────────────────────────────
+  ['Milk', 'Oat Milk', 'dairy', 'recipe-alternative', 1, '1:1 by volume', ['breakfast', 'baking', 'soup', 'general'], ['sauce'], 'Slightly sweeter, oat note', 'Similar body to 2% milk', V_DF_NF, ['unknown'], 'high'],
+  ['Milk', 'Almond Milk', 'dairy', 'recipe-alternative', 1, '1:1 by volume', ['breakfast', 'baking', 'raw'], ['sauce', 'soup'], 'Light nutty flavor; do not boil rapidly', 'Thinner than whole dairy milk', V_GF_DF, ['tree-nuts'], 'medium'],
+  ['Whole Milk', '2% Milk', 'dairy', 'similar-category', 1, '1:1 by volume', ['general', 'baking', 'breakfast', 'sauce'], [], 'Slightly lighter dairy richness', 'Marginally thinner', VEG_GF_NF, ['dairy'], 'high'],
+  ['Whole Milk', 'Half-and-Half', 'dairy', 'similar-category', 1, 'Dilute 1:1 with water for milk richness', ['sauce', 'soup', 'baking'], [], 'Richer creaminess', 'Thicker unless diluted', VEG_GF_NF, ['dairy'], 'high'],
+  ['Sour Cream', 'Greek Yogurt', 'dairy', 'recipe-alternative', 1, '1:1 by volume', ['sauce', 'soup', 'baking', 'raw', 'general'], [], 'Tangier, slightly less rich', 'Very similar thick spoonable body', VEG_GF_NF, ['dairy'], 'high'],
+  ['Sour Cream', 'Crème Fraîche', 'dairy', 'similar-category', 1, '1:1 by volume', ['sauce', 'soup', 'raw', 'general'], [], 'Milder tang, richer butterfat', 'Silkier and less prone to curdling', VEG_GF_NF, ['dairy'], 'high'],
+  ['Greek Yogurt', 'Plain Yogurt', 'dairy', 'similar-category', 1, '1:1 (strain for thick dips)', ['breakfast', 'baking', 'sauce', 'general'], [], 'Similar tang', 'Thinner unless strained', VEG_GF_NF, ['dairy'], 'high'],
+  ['Greek Yogurt', 'Skyr', 'dairy', 'similar-category', 1, '1:1 by volume', ['breakfast', 'baking', 'raw', 'general'], [], 'Slightly milder tang', 'Equally thick and creamy', VEG_GF_NF, ['dairy'], 'high'],
+  ['Heavy Cream', 'Half-and-Half', 'dairy', 'similar-category', 1, '1:1 in sauces/soups (will not whip)', ['sauce', 'soup', 'general'], ['baking'], 'Lighter dairy richness', 'Thinner; does not whip to stiff peaks', VEG_GF_NF, ['dairy'], 'medium'],
+  ['Heavy Cream', 'Full-Fat Coconut Milk', 'dairy', 'recipe-alternative', 1, '1:1 by volume', ['soup', 'sauce', 'baking'], [], 'Distinct coconut aroma', 'Rich and creamy', V_GF_DF_NF, ['tree-nuts'], 'medium'],
+  ['Buttermilk', 'Plain Yogurt', 'dairy', 'recipe-alternative', 1, 'Thin 3/4 cup yogurt with 1/4 cup milk', ['baking', 'general'], [], 'Comparable cultured tang', 'Slightly thicker until thinned', VEG_GF_NF, ['dairy'], 'high'],
+  ['Butter', 'Olive Oil', 'dairy', 'recipe-alternative', 0.75, 'Use 3/4 as much oil by volume', ['roasting', 'stir-fry', 'sauce', 'baking'], [], 'Savory fruity notes instead of sweet cream', 'Liquid fat; softer crumb in baking', V_GF_DF_NF, [], 'high'],
+  ['Butter', 'Ghee', 'dairy', 'similar-category', 1, '1:1 for cooking and sautéing', ['roasting', 'stir-fry', 'sauce', 'general'], [], 'Nutty browned-butter aroma', 'Higher smoke point; less water', VEG_GF_NF, ['dairy'], 'high'],
+  ['Unsalted Butter', 'Salted Butter', 'dairy', 'similar-category', 1, '1:1 (reduce added salt slightly)', ['general', 'baking', 'roasting', 'sauce'], [], 'Adds mild saltiness', 'Identical texture', VEG_GF_NF, ['dairy'], 'high'],
+  ['Cream Cheese', 'Mascarpone', 'dairy', 'similar-category', 1, '1:1 by weight', ['baking', 'sauce', 'breakfast', 'raw'], [], 'Sweeter, less tangy', 'Silkier and softer', VEG_GF_NF, ['dairy'], 'high'],
+  ['Cream Cheese', 'Neufchâtel Cheese', 'dairy', 'similar-category', 1, '1:1 by weight', ['baking', 'sauce', 'breakfast', 'raw'], [], 'Nearly identical tang', 'Slightly softer, lower fat', VEG_GF_NF, ['dairy'], 'high'],
+  ['Ricotta', 'Cottage Cheese', 'dairy', 'similar-category', 1, '1:1 (blend smooth if desired)', ['pasta', 'baking', 'breakfast'], [], 'Slightly saltier', 'Curdier unless blended', VEG_GF_NF, ['dairy'], 'high'],
+  ['Parmesan', 'Pecorino Romano', 'dairy', 'similar-category', 1, '1:1 (use slightly less salt)', ['pasta', 'sauce', 'salad', 'roasting'], [], 'Sharper, saltier sheep-milk tang', 'Identical hard grating texture', VEG_GF_NF, ['dairy'], 'high'],
+  ['Parmesan', 'Grana Padano', 'dairy', 'similar-category', 1, '1:1 by weight', ['pasta', 'sauce', 'salad', 'roasting'], [], 'Milder, slightly sweeter', 'Identical hard grating texture', VEG_GF_NF, ['dairy'], 'high'],
+  ['Mozzarella', 'Provolone', 'dairy', 'similar-category', 1, '1:1 by weight', ['pasta', 'roasting', 'general'], ['salad'], 'Slightly sharper aged note', 'Melts cleanly with similar stretch', VEG_GF_NF, ['dairy'], 'high'],
+  ['Cheddar', 'Monterey Jack', 'dairy', 'similar-category', 1, '1:1 by weight', ['general', 'pasta', 'roasting', 'sauce'], [], 'Milder, less sharp', 'Very smooth melt', VEG_GF_NF, ['dairy'], 'high'],
+  ['Cheddar', 'Colby Cheese', 'dairy', 'similar-category', 1, '1:1 by weight', ['general', 'pasta', 'roasting', 'sauce'], [], 'Milder, sweeter', 'Softer, smooth melt', VEG_GF_NF, ['dairy'], 'high'],
+  ['Feta', 'Goat Cheese', 'dairy', 'similar-category', 1, '1:1 by weight', ['salad', 'roasting', 'pasta', 'raw'], [], 'Earthier tang, less briny salt', 'Creamier crumble', VEG_GF_NF, ['dairy'], 'high'],
+  ['Eggs', 'Flaxseed Meal', 'dairy', 'recipe-alternative', 1, '1 tbsp ground flax + 3 tbsp water per egg (baking only)', ['baking'], ['breakfast', 'raw', 'sauce'], 'Mild nutty note', 'Binds batters; does not scramble', V_GF_DF_NF, [], 'medium'],
+
+  // ── Pasta, Grains & Bread (16 ingredients) ───────────────────────────
+  ['Penne', 'Rigatoni', 'pantry', 'similar-category', 1, '1:1 by weight', ['pasta', 'general'], [], 'Identical wheat pasta flavor', 'Slightly wider ridged tubes that hold thick sauces well', V_DF_NF, ['wheat'], 'high'],
+  ['Penne', 'Ziti', 'pantry', 'similar-category', 1, '1:1 by weight', ['pasta', 'general'], [], 'Identical wheat pasta flavor', 'Smooth tubes, same bite', V_DF_NF, ['wheat'], 'high'],
+  ['Spaghetti', 'Linguine', 'pantry', 'similar-category', 1, '1:1 by weight', ['pasta', 'general'], [], 'Identical flavor', 'Flat ribbon instead of round strand', V_DF_NF, ['wheat'], 'high'],
+  ['Spaghetti', 'Bucatini', 'pantry', 'similar-category', 1, '1:1 by weight', ['pasta', 'general'], [], 'Identical flavor', 'Thicker hollow strand', V_DF_NF, ['wheat'], 'high'],
+  ['Fettuccine', 'Tagliatelle', 'pantry', 'similar-category', 1, '1:1 by weight', ['pasta', 'general'], [], 'Identical egg/wheat pasta flavor', 'Nearly identical flat ribbon', V_DF_NF, ['wheat', 'eggs'], 'high'],
+  ['Macaroni', 'Shells Pasta', 'pantry', 'similar-category', 1, '1:1 by weight', ['pasta', 'soup', 'general'], [], 'Identical flavor', 'Scoops cheese and sauces similarly', V_DF_NF, ['wheat'], 'high'],
+  ['Orzo', 'Couscous', 'pantry', 'recipe-alternative', 1, '1:1 dry volume (adjust liquid)', ['salad', 'soup', 'general'], [], 'Very similar mild wheat flavor', 'Smaller, fluffier pearls', V_DF_NF, ['wheat'], 'high'],
+  ['White Rice', 'Jasmine Rice', 'pantry', 'similar-category', 1, '1:1 dry volume', ['general', 'stir-fry', 'soup'], [], 'Light floral aroma', 'Slightly softer, lightly sticky grains', V_GF_DF_NF, [], 'high'],
+  ['White Rice', 'Basmati Rice', 'pantry', 'similar-category', 1, '1:1 dry volume', ['general', 'stir-fry', 'soup'], [], 'Subtle nutty aroma', 'Longer, fluffier separated grains', V_GF_DF_NF, [], 'high'],
+  ['Brown Rice', 'Quinoa', 'pantry', 'recipe-alternative', 1, '1:1 dry volume (cooks faster)', ['general', 'salad', 'soup'], [], 'Earthy, slightly nutty', 'Lighter, tender seed texture', V_GF_DF_NF, [], 'high'],
+  ['Arborio Rice', 'Carnaroli Rice', 'pantry', 'similar-category', 1, '1:1 dry volume', ['general', 'soup'], [], 'Identical risotto flavor', 'Holds al dente bite even better', V_GF_DF_NF, [], 'high'],
+  ['Quinoa', 'Farro', 'pantry', 'recipe-alternative', 1, '1:1 dry volume', ['salad', 'soup', 'general'], [], 'Richer nutty grain flavor', 'Chewier bite; contains gluten', V_DF_NF, ['wheat'], 'medium'],
+  ['Rolled Oats', 'Quick Oats', 'pantry', 'similar-category', 1, '1:1 by volume (shorter cook time)', ['breakfast', 'baking'], [], 'Identical oat flavor', 'Softer, less chewy', V_GF_DF_NF, ['unknown'], 'high'],
+  ['Breadcrumbs', 'Panko Breadcrumbs', 'pantry', 'similar-category', 1, '1:1 by volume', ['roasting', 'general', 'baking'], [], 'Identical neutral flavor', 'Lighter, crunchier flakes', V_DF_NF, ['wheat'], 'high'],
+  ['Tortillas', 'Pita Bread', 'pantry', 'similar-category', null, 'Match serving count', ['general', 'raw'], [], 'Lightly leavened wheat flavor', 'Thicker pocket bread', V_DF_NF, ['wheat'], 'medium'],
+  ['Sourdough Bread', 'Ciabatta', 'pantry', 'similar-category', null, 'Match slice count', ['general', 'breakfast', 'raw'], [], 'Milder, less tangy', 'Airy open crumb with crisp crust', V_DF_NF, ['wheat'], 'high'],
+
+  // ── Meat & Seafood (12 ingredients) ──────────────────────────────────
+  ['Chicken Breast', 'Chicken Thighs', 'meat', 'similar-category', 1, '1:1 by weight', ['roasting', 'stir-fry', 'soup', 'general'], [], 'Richer, more savory poultry flavor', 'Juicier and harder to overcook', GF_DF_NF, [], 'high'],
+  ['Chicken Breast', 'Turkey Breast', 'meat', 'similar-category', 1, '1:1 by weight', ['roasting', 'stir-fry', 'soup', 'general'], [], 'Very similar lean poultry flavor', 'Slightly firmer lean texture', GF_DF_NF, [], 'high'],
+  ['Ground Beef', 'Ground Turkey', 'meat', 'similar-category', 1, '1:1 by weight', ['sauce', 'soup', 'stir-fry', 'general'], [], 'Lighter, milder savory flavor', 'Leaner; add a splash of oil when browning', GF_DF_NF, [], 'high'],
+  ['Ground Beef', 'Ground Pork', 'meat', 'similar-category', 1, '1:1 by weight', ['sauce', 'stir-fry', 'general'], [], 'Slightly sweeter, richer', 'Tender and juicy', GF_DF_NF, [], 'high'],
+  ['Ground Beef', 'Lentils', 'meat', 'recipe-alternative', 1, '1:1 cooked volume in sauces/tacos', ['sauce', 'soup', 'general'], [], 'Earthy, savory plant base', 'Tender legumes instead of minced meat', V_GF_DF_NF, [], 'medium'],
+  ['Bacon', 'Pancetta', 'meat', 'similar-category', 1, '1:1 by weight', ['pasta', 'soup', 'roasting', 'breakfast'], [], 'Cured pork without heavy wood smoke', 'Crisps up identically', GF_DF_NF, [], 'high'],
+  ['Bacon', 'Turkey Bacon', 'meat', 'similar-category', 1, '1:1 by slice count', ['breakfast', 'salad', 'general'], [], 'Smoky poultry flavor, less pork richness', 'Leaner and less rendered fat', GF_DF_NF, [], 'high'],
+  ['Italian Sausage', 'Ground Pork', 'meat', 'recipe-alternative', 1, '1:1 by weight + fennel, garlic & chili flakes', ['pasta', 'sauce', 'soup'], [], 'Needs added herbs/spices to match sausage', 'Identical ground texture', GF_DF_NF, [], 'high'],
+  ['Salmon', 'Rainbow Trout', 'meat', 'similar-category', 1, '1:1 by weight', ['roasting', 'general'], [], 'Milder, delicate fatty fish flavor', 'Similar tender flaky fillet', GF_DF_NF, ['fish'], 'high'],
+  ['Cod', 'Haddock', 'meat', 'similar-category', 1, '1:1 by weight', ['roasting', 'soup', 'general'], [], 'Very similar mild sweet white fish', 'Slightly finer flake', GF_DF_NF, ['fish'], 'high'],
+  ['Shrimp', 'Scallops', 'meat', 'similar-category', 1, '1:1 by weight', ['pasta', 'stir-fry', 'roasting'], [], 'Sweeter, delicate shellfish flavor', 'Tender medallions instead of snappy curl', GF_DF_NF, ['shellfish'], 'medium'],
+  ['Tofu', 'Tempeh', 'meat', 'similar-category', 1, '1:1 by weight', ['stir-fry', 'roasting', 'general'], ['soup'], 'Nuttier fermented soy flavor', 'Much firmer, denser bite', V_GF_DF_NF, ['soy'], 'medium'],
+
+  // ── Vegetables & Produce (26 ingredients) ────────────────────────────
+  ['Yellow Onion', 'White Onion', 'produce', 'similar-category', 1, '1:1 by count or weight', ['general', 'soup', 'sauce', 'stir-fry', 'roasting'], [], 'Slightly sharper when raw, sweet when cooked', 'Crisper crunch', V_GF_DF_NF, [], 'high'],
+  ['Yellow Onion', 'Shallots', 'produce', 'similar-category', null, 'Roughly 3 shallots per medium onion', ['sauce', 'soup', 'roasting', 'salad'], [], 'Milder, sweeter, garlicky note', 'Finer, melts faster into sauces', V_GF_DF_NF, [], 'high'],
+  ['Red Onion', 'Shallots', 'produce', 'similar-category', null, 'Adjust to taste', ['salad', 'raw', 'roasting'], [], 'Milder, less pungent raw bite', 'Finer, tender layers', V_GF_DF_NF, [], 'high'],
+  ['Green Onions', 'Chives', 'produce', 'similar-category', 1, '1:1 as garnish', ['raw', 'salad', 'soup', 'breakfast'], ['stir-fry'], 'Delicate onion note without bulb crunch', 'Finer tender stems', V_GF_DF_NF, [], 'high'],
+  ['Garlic', 'Garlic Powder', 'produce', 'recipe-alternative', null, '1/8 tsp powder per fresh clove', ['roasting', 'sauce', 'soup', 'general'], ['raw'], 'Mellow roasted-garlic flavor, less sharp', 'Dissolves smoothly with no mince texture', V_GF_DF_NF, [], 'high'],
+  ['Spinach', 'Kale', 'produce', 'similar-category', 1, '1:1 by weight (cook slightly longer)', ['soup', 'pasta', 'stir-fry', 'salad'], [], 'Earthier, slightly peppery', 'Sturdier leaves; massage for raw salads', V_GF_DF_NF, [], 'high'],
+  ['Spinach', 'Arugula', 'produce', 'similar-category', 1, '1:1 by volume', ['salad', 'pasta', 'raw'], ['soup'], 'Peppery, bright bite', 'Tender salad leaf; wilts fast', V_GF_DF_NF, [], 'high'],
+  ['Kale', 'Swiss Chard', 'produce', 'similar-category', 1, '1:1 by weight', ['soup', 'stir-fry', 'roasting', 'pasta'], [], 'Milder, slightly earthy', 'Softer leaves, crisp stems', V_GF_DF_NF, [], 'high'],
+  ['Romaine Lettuce', 'Butter Lettuce', 'produce', 'similar-category', 1, '1:1 by volume', ['salad', 'raw'], [], 'Sweeter, milder leaf', 'Softer, less crunchy rib', V_GF_DF_NF, [], 'high'],
+  ['Broccoli', 'Cauliflower', 'produce', 'similar-category', 1, '1:1 by weight', ['roasting', 'stir-fry', 'soup', 'general'], [], 'Milder, lightly nutty', 'Identical floret bite', V_GF_DF_NF, [], 'high'],
+  ['Broccoli', 'Broccolini', 'produce', 'similar-category', 1, '1:1 by weight', ['roasting', 'stir-fry', 'pasta'], [], 'Sweeter, more delicate', 'Tender thin stems; cooks faster', V_GF_DF_NF, [], 'high'],
+  ['Zucchini', 'Yellow Squash', 'produce', 'similar-category', 1, '1:1 by weight', ['roasting', 'stir-fry', 'pasta', 'baking'], [], 'Virtually identical mild sweetness', 'Same tender flesh and moisture', V_GF_DF_NF, [], 'high'],
+  ['Bell Pepper', 'Poblano Pepper', 'produce', 'similar-category', 1, '1:1 by count', ['roasting', 'stir-fry', 'soup'], ['raw'], 'Mild earthy heat instead of sweet crispness', 'Slightly thinner wall', V_GF_DF_NF, [], 'medium'],
+  ['Jalapeño', 'Serrano Pepper', 'produce', 'similar-category', 0.5, 'Use half as much (hotter)', ['sauce', 'soup', 'stir-fry', 'raw'], [], 'Brighter, noticeably spicier heat', 'Thinner wall, smaller pod', V_GF_DF_NF, [], 'high'],
+  ['Carrots', 'Parsnips', 'produce', 'similar-category', 1, '1:1 by weight', ['roasting', 'soup', 'general'], ['raw'], 'Sweeter, earthy spiced note', 'Slightly starchier when roasted', V_GF_DF_NF, [], 'high'],
+  ['Celery', 'Fennel Bulb', 'produce', 'similar-category', 1, '1:1 by volume', ['soup', 'roasting', 'salad'], [], 'Mild sweet anise note', 'Identical crisp crunch', V_GF_DF_NF, [], 'medium'],
+  ['Russet Potatoes', 'Yukon Gold Potatoes', 'produce', 'similar-category', 1, '1:1 by weight', ['roasting', 'soup', 'general'], [], 'Naturally buttery flavor', 'Creamier, holds shape better in soups', V_GF_DF_NF, [], 'high'],
+  ['Sweet Potatoes', 'Butternut Squash', 'produce', 'similar-category', 1, '1:1 by weight', ['roasting', 'soup', 'general'], [], 'Very similar sweet nutty flavor', 'Slightly less starchy, smooth puree', V_GF_DF_NF, [], 'high'],
+  ['Button Mushrooms', 'Cremini Mushrooms', 'produce', 'similar-category', 1, '1:1 by weight', ['general', 'pasta', 'sauce', 'soup', 'stir-fry', 'roasting'], [], 'Deeper earthy umami', 'Slightly firmer, less water release', V_GF_DF_NF, [], 'high'],
+  ['Cherry Tomatoes', 'Roma Tomatoes', 'produce', 'similar-category', 1, '1:1 by weight (diced)', ['sauce', 'pasta', 'roasting', 'salad'], [], 'Less sweet, meatier tomato flavor', 'Firmer flesh with fewer seeds', V_GF_DF_NF, [], 'high'],
+  ['Canned Diced Tomatoes', 'Crushed Tomatoes', 'pantry', 'similar-category', 1, '1:1 by volume', ['sauce', 'soup', 'pasta'], [], 'Richer, more concentrated tomato', 'Smoother sauce consistency', V_GF_DF_NF, [], 'high'],
+  ['Tomato Paste', 'Tomato Sauce', 'pantry', 'recipe-alternative', null, 'Use 3x volume and simmer to reduce', ['sauce', 'soup', 'pasta'], [], 'Less concentrated until reduced', 'Much thinner liquid', V_GF_DF_NF, [], 'medium'],
+  ['Cucumber', 'Zucchini', 'produce', 'similar-category', 1, '1:1 sliced raw for crunch', ['salad', 'raw'], [], 'Less watery, milder grassiness', 'Firm crunch without watery seeds', V_GF_DF_NF, [], 'medium'],
+  ['Asparagus', 'Green Beans', 'produce', 'similar-category', 1, '1:1 by weight', ['roasting', 'stir-fry', 'general'], [], 'Milder, sweeter snap', 'Crisp-tender pod', V_GF_DF_NF, [], 'high'],
+  ['Cabbage', 'Brussels Sprouts', 'produce', 'similar-category', 1, '1:1 shredded by weight', ['roasting', 'stir-fry', 'salad'], [], 'Slightly nuttier brassica flavor', 'Denser shred when raw, crispy roasted', V_GF_DF_NF, [], 'high'],
+  ['Avocado', 'Greek Yogurt', 'produce', 'recipe-alternative', 1, '1:1 in creamy dressings/toppings', ['raw', 'sauce'], [], 'Tangier instead of buttery plant fat', 'Equally creamy topping', VEG_GF_NF, ['dairy'], 'medium'],
+
+  // ── Fruits & Citrus (9 ingredients) ──────────────────────────────────
+  ['Lemon', 'Lime', 'produce', 'similar-category', 1, '1:1 by juice volume', ['general', 'sauce', 'salad', 'raw', 'soup'], [], 'Slightly sharper, more floral citrus tang', 'Identical juice acidity', V_GF_DF_NF, [], 'high'],
+  ['Lime', 'Lemon', 'produce', 'similar-category', 1, '1:1 by juice volume', ['general', 'sauce', 'salad', 'raw', 'soup'], [], 'Slightly sweeter citrus brightness', 'Identical juice acidity', V_GF_DF_NF, [], 'high'],
+  ['Blueberries', 'Blackberries', 'produce', 'similar-category', 1, '1:1 by volume', ['breakfast', 'baking', 'raw'], [], 'Slightly tarter berry flavor', 'Larger berries with soft seeds', V_GF_DF_NF, [], 'high'],
+  ['Strawberries', 'Raspberries', 'produce', 'similar-category', 1, '1:1 by volume', ['breakfast', 'baking', 'raw', 'salad'], [], 'Brighter, tarter berry tang', 'More delicate, breaks down faster', V_GF_DF_NF, [], 'high'],
+  ['Bananas', 'Applesauce', 'produce', 'recipe-alternative', 1, '1/2 cup applesauce per medium banana (baking)', ['baking'], ['breakfast', 'raw'], 'Mild apple sweetness instead of banana', 'Adds moisture without banana density', V_GF_DF_NF, [], 'high'],
+  ['Apples', 'Pears', 'produce', 'similar-category', 1, '1:1 by weight', ['baking', 'salad', 'breakfast', 'raw'], [], 'Sweeter, floral fruit note', 'Softer and juicier when baked', V_GF_DF_NF, [], 'high'],
+  ['Orange', 'Tangerine', 'produce', 'similar-category', 1, '1:1 by juice/zest volume', ['baking', 'salad', 'sauce', 'raw'], [], 'Slightly sweeter, more fragrant', 'Identical citrus juice', V_GF_DF_NF, [], 'high'],
+  ['Raisins', 'Dried Cranberries', 'pantry', 'similar-category', 1, '1:1 by volume', ['baking', 'salad', 'breakfast'], [], 'Tart-sweet pop instead of deep caramel sweetness', 'Identical chewy dried fruit', V_GF_DF_NF, [], 'high'],
+  ['Mango', 'Peaches', 'produce', 'similar-category', 1, '1:1 by volume', ['salad', 'breakfast', 'raw', 'baking'], [], 'Floral stone-fruit sweetness instead of tropical', 'Similarly juicy and tender', V_GF_DF_NF, [], 'high'],
+
+  // ── Herbs & Spices (11 ingredients) ──────────────────────────────────
+  ['Fresh Basil', 'Fresh Oregano', 'produce', 'similar-category', 0.5, 'Use half as much (stronger)', ['pasta', 'sauce', 'roasting'], ['raw'], 'Earthier, peppery instead of sweet anise', 'Smaller, sturdier leaves', V_GF_DF_NF, [], 'medium'],
+  ['Cilantro', 'Fresh Parsley', 'produce', 'similar-category', 1, '1:1 by volume', ['salad', 'soup', 'sauce', 'raw'], [], 'Fresh grassy flavor without citrus-cilantro bite', 'Identical tender herb garnish', V_GF_DF_NF, [], 'high'],
+  ['Fresh Parsley', 'Chervil', 'produce', 'similar-category', 1, '1:1 by volume', ['salad', 'soup', 'sauce', 'raw'], [], 'Lighter with faint tarragon note', 'Delicate lacy leaves', V_GF_DF_NF, [], 'high'],
+  ['Rosemary', 'Thyme', 'produce', 'similar-category', 1, '1:1 by volume', ['roasting', 'soup', 'sauce'], [], 'Milder, less piney', 'Softer tiny leaves', V_GF_DF_NF, [], 'high'],
+  ['Thyme', 'Oregano', 'produce', 'similar-category', 1, '1:1 by volume', ['roasting', 'soup', 'sauce', 'pasta'], [], 'Slightly bolder Mediterranean aroma', 'Identical herb texture', V_GF_DF_NF, [], 'high'],
+  ['Fresh Ginger', 'Ground Ginger', 'produce', 'recipe-alternative', null, '1/4 tsp ground per 1 tbsp fresh grated', ['baking', 'stir-fry', 'soup', 'sauce'], ['raw'], 'Warmer, less bright citrusy heat', 'Powdery; dissolves cleanly', V_GF_DF_NF, [], 'high'],
+  ['Cumin', 'Coriander', 'pantry', 'similar-category', 1, '1:1 by volume', ['soup', 'roasting', 'sauce', 'general'], [], 'Brighter, citrusy warmth instead of smoky earthiness', 'Identical ground spice', V_GF_DF_NF, [], 'medium'],
+  ['Paprika', 'Smoked Paprika', 'pantry', 'similar-category', 0.75, 'Use 3/4 as much for milder smoke', ['roasting', 'soup', 'sauce', 'general'], [], 'Adds prominent wood-smoked depth', 'Identical ground spice', V_GF_DF_NF, [], 'high'],
+  ['Cayenne Pepper', 'Red Pepper Flakes', 'pantry', 'similar-category', 1, '1:1 (adjust to heat preference)', ['pasta', 'sauce', 'soup', 'stir-fry'], [], 'Comparable chili heat', 'Visible flakes rather than fine powder', V_GF_DF_NF, [], 'high'],
+  ['Cinnamon', 'Nutmeg', 'pantry', 'similar-category', 0.5, 'Use half as much (stronger)', ['baking', 'breakfast'], [], 'Warm, nutty spice instead of sweet bark', 'Identical fine ground spice', V_GF_DF_NF, [], 'medium'],
+  ['Fresh Dill', 'Fresh Tarragon', 'produce', 'similar-category', 0.5, 'Use half as much', ['salad', 'sauce', 'soup', 'roasting'], [], 'Subtle sweet anise note', 'Tender herb leaves', V_GF_DF_NF, [], 'medium'],
+
+  // ── Oils, Vinegars & Condiments (14 ingredients) ─────────────────────
+  ['Olive Oil', 'Avocado Oil', 'pantry', 'similar-category', 1, '1:1 by volume', ['roasting', 'stir-fry', 'salad', 'general'], [], 'More neutral, less peppery', 'Higher smoke point', V_GF_DF_NF, [], 'high'],
+  ['Vegetable Oil', 'Canola Oil', 'pantry', 'similar-category', 1, '1:1 by volume', ['baking', 'stir-fry', 'roasting', 'general'], [], 'Identical neutral flavor', 'Identical light liquid oil', V_GF_DF_NF, [], 'high'],
+  ['Sesame Oil', 'Peanut Oil', 'pantry', 'similar-category', 1, '1:1 for cooking (less toasted aroma)', ['stir-fry', 'roasting'], ['raw'], 'Neutral nutty note without dark sesame roast', 'Higher smoke point', V_GF_DF, ['peanuts'], 'medium'],
+  ['Soy Sauce', 'Tamari', 'pantry', 'similar-category', 1, '1:1 by volume', ['stir-fry', 'sauce', 'soup', 'general'], [], 'Slightly richer umami; typically gluten-free', 'Identical liquid seasoning', V_GF_DF_NF, ['soy'], 'high'],
+  ['Soy Sauce', 'Coconut Aminos', 'pantry', 'recipe-alternative', 1, '1:1 (add a pinch of salt)', ['stir-fry', 'sauce', 'general'], [], 'Sweeter and noticeably less salty; soy-free', 'Slightly syrupy liquid', V_GF_DF_NF, ['tree-nuts'], 'high'],
+  ['Balsamic Vinegar', 'Red Wine Vinegar', 'pantry', 'similar-category', 1, '1:1 + pinch of honey or sugar', ['salad', 'sauce', 'roasting'], [], 'Sharper, less naturally sweet', 'Thinner than aged balsamic', V_GF_DF_NF, [], 'high'],
+  ['Apple Cider Vinegar', 'White Wine Vinegar', 'pantry', 'similar-category', 1, '1:1 by volume', ['salad', 'sauce', 'soup', 'baking'], [], 'Crisper grape acidity instead of apple tang', 'Identical clear vinegar', V_GF_DF_NF, [], 'high'],
+  ['Rice Vinegar', 'Apple Cider Vinegar', 'pantry', 'similar-category', 0.75, 'Use 3/4 as much + pinch of sugar', ['salad', 'stir-fry', 'sauce'], [], 'Slightly sharper acidity', 'Identical liquid', V_GF_DF_NF, [], 'high'],
+  ['Dijon Mustard', 'Whole Grain Mustard', 'pantry', 'similar-category', 1, '1:1 by volume', ['salad', 'sauce', 'roasting'], [], 'Slightly milder wine tang', 'Coarse visible mustard seeds', V_GF_DF_NF, [], 'high'],
+  ['Mayonnaise', 'Greek Yogurt', 'pantry', 'recipe-alternative', 1, '1:1 in cold salads & dips', ['salad', 'raw', 'sauce'], ['roasting'], 'Tangier and lighter than egg emulsion', 'Equally creamy for cold mixes', VEG_GF_NF, ['dairy'], 'high'],
+  ['Ketchup', 'Tomato Sauce', 'pantry', 'recipe-alternative', 1, '1:1 + 1 tsp vinegar & 1 tsp sugar per 1/4 cup', ['sauce', 'general'], ['raw'], 'Less sweet and tangy until seasoned', 'Slightly thinner', V_GF_DF_NF, [], 'medium'],
+  ['Sriracha', 'Hot Sauce', 'pantry', 'similar-category', 1, '1:1 (adjust to taste)', ['stir-fry', 'sauce', 'soup', 'general'], [], 'More vinegar forward, less garlicky sweetness', 'Thinner pour', V_GF_DF_NF, [], 'high'],
+  ['Worcestershire Sauce', 'Soy Sauce', 'pantry', 'recipe-alternative', 1, '1:1 + splash of vinegar', ['sauce', 'soup', 'roasting'], [], 'Savory umami without anchovy/tamarind sweetness', 'Identical thin liquid', V_DF_NF, ['soy', 'wheat'], 'medium'],
+  ['Tahini', 'Peanut Butter', 'pantry', 'recipe-alternative', 1, '1:1 (unsweetened, smooth)', ['sauce', 'salad', 'baking'], [], 'Roasted peanut flavor instead of earthy sesame', 'Slightly thicker paste', V_GF_DF, ['peanuts'], 'medium'],
+
+  // ── Baking, Sweeteners & Legumes/Nuts/Broths (19 ingredients) ────────
+  ['All-Purpose Flour', 'Whole Wheat Flour', 'pantry', 'similar-category', 0.85, 'Use ~7/8 cup per 1 cup AP flour', ['baking', 'general'], [], 'Nuttier, heartier wheat flavor', 'Denser baked goods; absorbs more liquid', V_DF_NF, ['wheat'], 'medium'],
+  ['All-Purpose Flour', 'Almond Flour', 'pantry', 'recipe-alternative', 1, 'Works best in cookies/quick breads (not yeast dough)', ['baking'], ['pasta', 'sauce'], 'Sweet nutty flavor; gluten-free', 'Moister, denser crumb without gluten structure', V_GF_DF, ['tree-nuts'], 'low'],
+  ['Cornstarch', 'Arrowroot Powder', 'pantry', 'similar-category', 1, '1:1 for thickening sauces', ['sauce', 'soup', 'baking', 'stir-fry'], [], 'Completely neutral flavor', 'Glossy smooth thickener; add at end of heat', V_GF_DF_NF, [], 'high'],
+  ['White Sugar', 'Brown Sugar', 'pantry', 'similar-category', 1, '1:1 by volume', ['baking', 'sauce', 'breakfast'], [], 'Warm molasses caramel note', 'Adds moisture for chewier baked goods', V_GF_DF_NF, [], 'high'],
+  ['Brown Sugar', 'Maple Syrup', 'pantry', 'recipe-alternative', 0.75, 'Use 3/4 as much & reduce other liquid slightly', ['baking', 'breakfast', 'sauce', 'roasting'], [], 'Distinct maple sweetness', 'Liquid sweetener instead of crystalline', V_GF_DF_NF, [], 'medium'],
+  ['Honey', 'Maple Syrup', 'pantry', 'similar-category', 1, '1:1 by volume', ['baking', 'breakfast', 'sauce', 'salad'], [], 'Woody maple sweetness instead of floral honey', 'Slightly thinner pour; vegan', V_GF_DF_NF, [], 'high'],
+  ['Maple Syrup', 'Honey', 'pantry', 'similar-category', 1, '1:1 by volume', ['baking', 'breakfast', 'sauce', 'salad'], [], 'Floral sweetness instead of maple', 'Slightly thicker', VEG_GF_NF, [], 'high'],
+  ['Baking Powder', 'Baking Soda', 'pantry', 'recipe-alternative', null, '1/4 tsp baking soda + 1/2 tsp cream of tartar per 1 tsp baking powder', ['baking'], [], 'Needs acid to avoid metallic taste', 'Identical leavening when paired with acid', V_GF_DF_NF, [], 'medium'],
+  ['Cocoa Powder', 'Cacao Powder', 'pantry', 'similar-category', 1, '1:1 by weight', ['baking', 'breakfast'], [], 'Slightly more bitter, intense dark chocolate', 'Absorbs marginally more liquid', V_GF_DF_NF, [], 'high'],
+  ['Dark Chocolate Chips', 'Semi-Sweet Chocolate Chips', 'pantry', 'similar-category', 1, '1:1 by weight', ['baking', 'breakfast'], [], 'Slightly sweeter, less bitter', 'Identical melt', VEG_GF_NF, ['dairy', 'soy'], 'high'],
+  ['Black Beans', 'Pinto Beans', 'pantry', 'similar-category', 1, '1:1 by volume', ['soup', 'salad', 'general'], [], 'Milder, creamier earthiness', 'Softer skin when simmered', V_GF_DF_NF, [], 'high'],
+  ['Black Beans', 'Kidney Beans', 'pantry', 'similar-category', 1, '1:1 by volume', ['soup', 'salad', 'general'], [], 'Slightly sweeter bean flavor', 'Larger, meatier bean', V_GF_DF_NF, [], 'high'],
+  ['Chickpeas', 'Cannellini Beans', 'pantry', 'similar-category', 1, '1:1 by volume', ['soup', 'salad', 'pasta', 'sauce'], [], 'Milder, less nutty', 'Creamier, softer bite', V_GF_DF_NF, [], 'high'],
+  ['Peanut Butter', 'Almond Butter', 'pantry', 'similar-category', 1, '1:1 by volume', ['breakfast', 'baking', 'sauce', 'raw'], [], 'Milder roasted almond flavor', 'Slightly grainier spread', V_GF_DF, ['tree-nuts'], 'high'],
+  ['Peanut Butter', 'Sunflower Seed Butter', 'pantry', 'recipe-alternative', 1, '1:1 by volume', ['breakfast', 'baking', 'sauce', 'raw'], [], 'Toasted seed flavor; nut-free', 'Similar creamy spread', V_GF_DF_NF, [], 'high'],
+  ['Walnuts', 'Pecans', 'pantry', 'similar-category', 1, '1:1 by volume', ['baking', 'salad', 'breakfast', 'roasting'], [], 'Sweeter, less astringent skin', 'Same crunchy nut chop', V_GF_DF, ['tree-nuts'], 'high'],
+  ['Almonds', 'Cashews', 'pantry', 'similar-category', 1, '1:1 by volume', ['stir-fry', 'salad', 'baking', 'raw'], [], 'Richer, sweeter nuttiness', 'Softer crunch; blends creamier', V_GF_DF, ['tree-nuts'], 'high'],
+  ['Chicken Broth', 'Vegetable Broth', 'pantry', 'similar-category', 1, '1:1 by volume', ['soup', 'sauce', 'pasta', 'general'], [], 'Lighter savory herb base without poultry depth', 'Identical liquid', V_GF_DF_NF, [], 'high'],
+  ['Beef Broth', 'Mushroom Broth', 'pantry', 'recipe-alternative', 1, '1:1 by volume', ['soup', 'sauce', 'general'], [], 'Deep earthy umami; vegetarian', 'Identical liquid', V_GF_DF_NF, [], 'high'],
+];
+
+export const SUBSTITUTION_RULES: SubstitutionRule[] = COMPACT_RULES.map(
+  ([
+    original,
+    replacement,
+    category,
+    tier,
+    quantityRatio,
+    ratioNote,
+    cookingContexts,
+    avoidContexts,
+    flavorDiff,
+    textureDiff,
+    dietaryAttributes,
+    potentialAllergens,
+    confidence,
+  ]) => ({
+    original,
+    replacement,
+    category,
+    tier,
+    quantityRatio,
+    ratioNote,
+    cookingContexts,
+    avoidContexts: avoidContexts.length > 0 ? avoidContexts : undefined,
+    flavorDiff,
+    textureDiff,
+    dietaryAttributes,
+    potentialAllergens,
+    confidence,
+  }),
+);
