@@ -5,6 +5,7 @@
 
 import { DEFAULT_STORE_PREFS } from '@/domain/storePreferences';
 import type {
+  AvailabilityObservation,
   DietaryPrefs,
   IngredientPreference,
   InventoryEvent,
@@ -48,6 +49,8 @@ export interface AppState {
   importedReceiptFingerprints?: string[];
   /** Accepted/rejected grocery substitution history (synced to Supabase). */
   substitutionFeedback?: SubstitutionFeedback[];
+  /** Confirmed historical store availability observations (synced to Supabase). */
+  availabilityObservations?: AvailabilityObservation[];
 }
 
 export const emptyState = (): AppState => ({

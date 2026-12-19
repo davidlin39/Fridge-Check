@@ -42,6 +42,8 @@ import {
   type InventoryDraft,
 } from '@/domain/inventory';
 import type {
+  AvailabilityObservation,
+  AvailabilityStatus,
   DetectedItem,
   DietaryPrefs,
   InventoryEvent,
@@ -238,6 +240,10 @@ type Action =
       originalName: string;
       replacementName: string;
       feedbackId: string;
+    }
+  | {
+      type: 'availability/record';
+      observation: AvailabilityObservation;
     };
 
 /**
@@ -274,6 +280,7 @@ function reducer(state: AppState, action: Action): AppState {
         receiptAbbrevMap: action.state.receiptAbbrevMap ?? {},
         priceHistory: action.state.priceHistory ?? [],
         substitutionFeedback: action.state.substitutionFeedback ?? [],
+        availabilityObservations: action.state.availabilityObservations ?? [],
         importedReceiptFingerprints: action.state.importedReceiptFingerprints ?? [],
       };
     case 'state/resetDemo':
@@ -663,6 +670,19 @@ function reducer(state: AppState, action: Action): AppState {
         receiptAbbrevMap = learnAbbreviationMapping(receiptAbbrevMap, item.rawName, item.name);
       }
 
+      // 6b. Record confirmed 'purchased' availability observations when store is known.
+      const newAvailabilityObs: AvailabilityObservation[] = action.storeName?.trim()
+        ? action.items.map((item) => ({
+            id: genId(),
+            storeId: action.storeId,
+            storeName: action.storeName!.trim(),
+            itemName: item.name,
+            normalizedName: normalizeIngredient(item.name),
+            status: 'purchased' as const,
+            observedAt: action.shoppedAt,
+          }))
+        : [];
+
       const importedReceiptFingerprints = existingPrints.includes(action.fingerprint)
         ? existingPrints
         : [...existingPrints.slice(-199), action.fingerprint];
@@ -674,6 +694,10 @@ function reducer(state: AppState, action: Action): AppState {
         purchases: [...state.purchases, ...newPurchases],
         shoppingTrips,
         priceHistory: [...(state.priceHistory ?? []), ...newPriceEntries],
+        availabilityObservations: [
+          ...newAvailabilityObs,
+          ...(state.availabilityObservations ?? []),
+        ],
         receiptAbbrevMap,
         importedReceiptFingerprints,
       };
@@ -718,6 +742,14 @@ function reducer(state: AppState, action: Action): AppState {
             decision: 'rejected',
           },
         ),
+      };
+    case 'availability/record':
+      return {
+        ...state,
+        availabilityObservations: [
+          action.observation,
+          ...(state.availabilityObservations ?? []),
+        ],
       };
     default:
       return state;
@@ -877,6 +909,13 @@ export interface AppStore {
     originalName: string;
     replacementName: string;
   }) => void;
+  /** Records a confirmed historical item availability observation for a store. */
+  recordAvailabilityObservation: (params: {
+    storeId?: string;
+    storeName: string;
+    itemName: string;
+    status: AvailabilityStatus;
+  }) => void;
   /** One-time import of pre-auth local data into this account. */
   importLegacyData: () => Promise<void>;
   dismissMigration: () => Promise<void>;
@@ -1003,6 +1042,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     remoteIds,
     'subFeedback',
     state.substitutionFeedback ?? [],
+    setSyncError,
+  );
+  useCollectionSync(
+    syncUserId,
+    synced,
+    remoteIds,
+    'availability',
+    state.availabilityObservations ?? [],
     setSyncError,
   );
 
@@ -1502,6 +1549,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
           replacementName: params.replacementName,
           feedbackId: genId(),
         }),
+      recordAvailabilityObservation: (params) => {
+        const cleanStore = params.storeName.trim();
+        const cleanItem = params.itemName.trim();
+        if (!cleanStore || !cleanItem) return;
+        dispatch({
+          type: 'availability/record',
+          observation: {
+            id: genId(),
+            storeId: params.storeId,
+            storeName: cleanStore,
+            itemName: cleanItem,
+            normalizedName: normalizeIngredient(cleanItem),
+            status: params.status,
+            observedAt: new Date().toISOString(),
+          },
+        });
+      },
       resetData: () => dispatch({ type: 'state/resetDemo', state: seedState() }),
     }),
     [state, userId, isGuest, syncError, cloudLoading, migrationOffer, predictions, cookConfirmed],
@@ -1535,7 +1599,8 @@ function useCollectionSync(
     | 'snapshots'
     | 'stores'
     | 'trips'
-    | 'subFeedback',
+    | 'subFeedback'
+    | 'availability',
   items: { id: string }[],
   setSyncError: (v: boolean) => void,
 ) {
