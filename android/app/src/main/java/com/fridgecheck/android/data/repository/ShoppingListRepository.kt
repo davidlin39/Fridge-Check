@@ -108,7 +108,7 @@ class ShoppingListRepository @Inject constructor(
             val batchId = UUID.randomUUID().toString()
             val now = Instant.now().toString()
             val updatedInventory = invItems.toMutableList()
-            val rpcItems = mutableListOf<PurchaseItemRpcDto>()
+            val rpcByKey = linkedMapOf<String, PurchaseItemRpcDto>()
 
             for (item in checked) {
                 val loc = item.category.defaultLocation
@@ -134,30 +134,44 @@ class ShoppingListRepository @Inject constructor(
                         ),
                     )
                 }
-                rpcItems.add(
+                val existingRpc = rpcByKey[key]
+                rpcByKey[key] = if (existingRpc != null) {
+                    existingRpc.copy(quantity = existingRpc.quantity + item.quantity)
+                } else {
                     PurchaseItemRpcDto(
                         id = UUID.randomUUID().toString(),
                         name = item.name,
                         category = item.category.apiValue,
                         quantity = item.quantity,
                         location = loc.apiValue,
-                    ),
-                )
+                    )
+                }
             }
 
             val checkedIds = checked.map { it.id }
+            val session = tokenStore.currentSession()
+            val canSync = session != null && !session.isDemoMode
             val localUpdate = inventoryDao.upsertAll(
-                updatedInventory.map { InventoryEntity.fromDomain(it) },
+                updatedInventory.map { InventoryEntity.fromDomain(it, pendingSync = canSync) },
             ).andThen(shoppingListDao.deleteByIds(checkedIds))
 
-            val session = tokenStore.currentSession()
-            val remoteRpc = if (session != null && !session.isDemoMode) {
+            val remoteRpc = if (canSync) {
+                val expectedUserId = session!!.userId
                 restService.recordPurchases(
                     RecordPurchasesRpcDto(
                         batchId = batchId,
-                        items = rpcItems,
+                        items = rpcByKey.values.toList(),
                         listItemIds = checkedIds,
                     ),
+                ).andThen(
+                    // Reconcile server-generated inventory IDs after record_purchases succeeds.
+                    restService.fetchInventory().flatMapCompletable { rows ->
+                        if (tokenStore.currentSession()?.userId != expectedUserId) {
+                            return@flatMapCompletable Completable.complete()
+                        }
+                        val entities = rows.map { InventoryEntity.fromDomain(it.toDomain(), pendingSync = false) }
+                        inventoryDao.clearAll().andThen(inventoryDao.upsertAll(entities))
+                    },
                 ).onErrorComplete()
             } else {
                 Completable.complete()
