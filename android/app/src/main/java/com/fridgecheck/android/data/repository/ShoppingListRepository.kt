@@ -124,6 +124,7 @@ class ShoppingListRepository @Inject constructor(
             val updatedInventory = invItems.toMutableList()
             val touchedInventoryIds = mutableSetOf<String>()
             val rpcByKeyAndLoc = linkedMapOf<Pair<String, String>, PurchaseItemRpcDto>()
+            val listIdsByKeyAndLoc = linkedMapOf<Pair<String, String>, MutableList<String>>()
 
             for (item in checked) {
                 val loc = item.category.defaultLocation
@@ -153,6 +154,7 @@ class ShoppingListRepository @Inject constructor(
                     touchedInventoryIds.add(newId)
                 }
                 val rpcKey = key to loc.apiValue
+                listIdsByKeyAndLoc.getOrPut(rpcKey) { mutableListOf() }.add(item.id)
                 val existingRpc = rpcByKeyAndLoc[rpcKey]
                 rpcByKeyAndLoc[rpcKey] = if (existingRpc != null) {
                     existingRpc.copy(quantity = existingRpc.quantity + item.quantity)
@@ -168,17 +170,21 @@ class ShoppingListRepository @Inject constructor(
             }
 
             // Partition into waves so each record_purchases batch has unique lower(name)
-            // while preserving distinct locations for same-name items.
+            // and atomically deletes only the shopping_list_items belonging to that wave.
             val waves = mutableListOf<MutableList<PurchaseItemRpcDto>>()
+            val waveListIds = mutableListOf<MutableList<String>>()
             val waveNames = mutableListOf<MutableSet<String>>()
             for ((keyLoc, dto) in rpcByKeyAndLoc) {
                 val nameKey = keyLoc.first
+                val itemIds = listIdsByKeyAndLoc[keyLoc].orEmpty()
                 val waveIdx = waveNames.indexOfFirst { nameKey !in it }
                 if (waveIdx >= 0) {
                     waves[waveIdx].add(dto)
+                    waveListIds[waveIdx].addAll(itemIds)
                     waveNames[waveIdx].add(nameKey)
                 } else {
                     waves.add(mutableListOf(dto))
+                    waveListIds.add(itemIds.toMutableList())
                     waveNames.add(mutableSetOf(nameKey))
                 }
             }
@@ -199,7 +205,7 @@ class ShoppingListRepository @Inject constructor(
                         RecordPurchasesRpcDto(
                             batchId = UUID.randomUUID().toString(),
                             items = waveItems,
-                            listItemIds = if (index == waves.lastIndex) checkedIds else emptyList(),
+                            listItemIds = waveListIds[index],
                         ),
                     )
                 }
