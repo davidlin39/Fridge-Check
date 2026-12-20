@@ -1,5 +1,6 @@
 package com.fridgecheck.android.data.remote
 
+import com.fridgecheck.android.BuildConfig
 import com.fridgecheck.android.data.local.TokenStore
 import com.fridgecheck.android.data.remote.dto.SupabaseRefreshRequestDto
 import okhttp3.Authenticator
@@ -7,24 +8,37 @@ import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
+import java.io.IOException
 import java.time.Instant
 import javax.inject.Provider
 
 /**
  * Attaches the user's Supabase Bearer access token to FastAPI backend requests.
+ * Refuses to transmit live tokens over cleartext HTTP except to loopback hosts in debug builds.
  */
 class BackendAuthInterceptor(
     private val tokenStore: TokenStore,
+    private val allowCleartextLoopback: Boolean = BuildConfig.DEBUG,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
+        val original = chain.request()
         val session = tokenStore.currentSession()
-        val req = chain.request().newBuilder().apply {
+        val req = original.newBuilder().apply {
             if (session != null && !session.isDemoMode && session.accessToken.isNotBlank()) {
+                val url = original.url
+                if (!url.isHttps && !(allowCleartextLoopback && isLoopbackHost(url.host))) {
+                    throw IOException(
+                        "Refusing to send authentication token over unencrypted HTTP (${url.host}). Configure an HTTPS backend URL.",
+                    )
+                }
                 header("Authorization", "Bearer ${session.accessToken}")
             }
         }.build()
         return chain.proceed(req)
     }
+
+    private fun isLoopbackHost(host: String): Boolean =
+        host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2" || host == "::1"
 }
 
 /**
