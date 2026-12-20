@@ -1,0 +1,23 @@
+# Android / Gradle build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local config with SDK paths and dev URLs — never commit
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.navigation/
+*.hprof
+.DS_Store

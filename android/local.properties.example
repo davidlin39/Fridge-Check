@@ -1,0 +1,11 @@
+# Copy this file to local.properties (which is gitignored) and fill in your values.
+# Android Studio automatically populates sdk.dir when you open the project.
+
+# sdk.dir=/path/to/Android/Sdk
+
+# Backend FastAPI URL (use http://10.0.2.2:8000 for local Docker backend on Android Emulator)
+FRIDGE_CHECK_API_URL=http://10.0.2.2:8000
+
+# Supabase project URL and publishable (anon) key — safe for client apps (RLS enforced)
+FRIDGE_CHECK_SUPABASE_URL=https://your-project.supabase.co
+FRIDGE_CHECK_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
