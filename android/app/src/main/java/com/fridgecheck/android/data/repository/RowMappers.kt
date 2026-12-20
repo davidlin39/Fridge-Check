@@ -102,6 +102,8 @@ object RowMappers {
         userId = userId,
         weekStart = weekStart,
         entries = entries,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
     )
 
     fun ScanHistoryRowDto.toDomain(): ScanRecord = ScanRecord(
