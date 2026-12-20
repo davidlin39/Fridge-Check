@@ -27,16 +27,16 @@ from app.usage import DailyUsageLimit, UsageTracker, usage  # noqa: E402
 client = TestClient(app, raise_server_exceptions=False)
 
 
-def png_bytes() -> bytes:
+def png_bytes(color=(30, 30, 200)) -> bytes:
     buf = io.BytesIO()
-    Image.new("RGB", (32, 32), (30, 30, 200)).save(buf, format="PNG")
+    Image.new("RGB", (32, 32), color).save(buf, format="PNG")
     return buf.getvalue()
 
 
-def post_fridge():
+def post_fridge(color=(30, 30, 200)):
     return client.post(
         "/api/scan/fridge",
-        files=[("images", ("f.png", png_bytes(), "image/png"))],
+        files=[("images", ("f.png", png_bytes(color), "image/png"))],
     )
 
 
@@ -51,9 +51,9 @@ def test_daily_limit_429(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("AI_DAILY_LIMIT_PER_USER", "2")
     with patch("app.vision._call_model", return_value={"items": []}):
-        assert post_fridge().status_code == 200
-        assert post_fridge().status_code == 200
-        resp = post_fridge()
+        assert post_fridge((10, 20, 30)).status_code == 200
+        assert post_fridge((40, 50, 60)).status_code == 200
+        resp = post_fridge((70, 80, 90))
     assert resp.status_code == 429
     assert "daily" in resp.json()["detail"].lower()
 
@@ -109,7 +109,7 @@ class _FakeClient:
         return False
 
     async def post(self, url, headers=None, json=None):
-        assert url.endswith("/rest/v1/rpc/ai_usage_hit")
+        assert url.endswith("/rest/v1/rpc/ai_usage_check_and_hit")
         assert "service-key" == headers["apikey"]
         if _FakeClient.raise_error:
             raise _FakeClient.raise_error
@@ -120,12 +120,12 @@ def test_remote_usage_hit_returns_count(monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://proj.supabase.co")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-key")
     monkeypatch.setenv("AI_DAILY_LIMIT_PER_USER", "10")
-    _FakeClient.next_resp = _FakeResp(200, 3)
+    _FakeClient.next_resp = _FakeResp(200, {"allowed": True, "user_daily": 3})
     monkeypatch.setattr(usage_mod.httpx, "AsyncClient", _FakeClient)
     tracker = UsageTracker()
-    asyncio.run(tracker.check_and_increment("u1"))  # count 3 < 10 → fine
+    asyncio.run(tracker.check_and_increment("u1"))  # allowed → fine
 
-    _FakeClient.next_resp = _FakeResp(200, 11)
+    _FakeClient.next_resp = _FakeResp(200, {"allowed": False, "reason": "user_daily_limit"})
     with pytest.raises(DailyUsageLimit):
         asyncio.run(tracker.check_and_increment("u1"))
 
@@ -229,7 +229,7 @@ def test_oversized_request_rejected_early():
 
 def test_health_is_public_and_available():
     assert client.get("/health").status_code == 200
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok", "ai_enabled": True}
 
 
 # ---------- image optimization ----------

@@ -52,7 +52,7 @@ def post_recipe(files: list[tuple[str, bytes, str]]):
 
 
 def test_health():
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok", "ai_enabled": True}
 
 
 def test_fridge_rejects_non_image():
