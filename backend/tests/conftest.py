@@ -15,7 +15,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.auth import current_user  # noqa: E402
-from app.main import app  # noqa: E402
+from app.main import _inflight, _recent_cache, app  # noqa: E402
 from app.ratelimit import limiter  # noqa: E402
 from app.usage import usage  # noqa: E402
 
@@ -25,5 +25,9 @@ def _auth_bypass():
     app.dependency_overrides[current_user] = lambda: "test-user"
     limiter.reset()
     usage.reset()
+    _recent_cache.clear()
+    _inflight.clear()
     yield
     app.dependency_overrides.clear()
+    _recent_cache.clear()
+    _inflight.clear()

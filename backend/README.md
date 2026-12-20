@@ -83,6 +83,14 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 # → http://127.0.0.1:8000/health
 ```
 
+Or run with Docker Compose from the repository root (no local Python venv required):
+
+```bash
+docker compose up --build
+```
+
+See [`../DOCKER_GUIDE.md`](../DOCKER_GUIDE.md) for a full walkthrough of the Dockerfile, Compose setup, and CI pipeline.
+
 Use `--host 0.0.0.0` so a phone running Expo Go on the same Wi-Fi can reach
 it — the app derives this machine's LAN IP from Metro's `hostUri`
 automatically. To point elsewhere, set `EXPO_PUBLIC_API_URL` in

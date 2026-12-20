@@ -24,9 +24,9 @@ from app.ratelimit import RateLimiter, limiter  # noqa: E402
 client = TestClient(app)
 
 
-def png_bytes() -> bytes:
+def png_bytes(color=(10, 200, 10)) -> bytes:
     buf = io.BytesIO()
-    Image.new("RGB", (32, 32), (10, 200, 10)).save(buf, format="PNG")
+    Image.new("RGB", (32, 32), color).save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -40,10 +40,10 @@ def real_auth():
     app.dependency_overrides.update(saved)
 
 
-def post_fridge(**kwargs):
+def post_fridge(color=(10, 200, 10), **kwargs):
     return client.post(
         "/api/scan/fridge",
-        files=[("images", ("fridge.png", png_bytes(), "image/png"))],
+        files=[("images", ("fridge.png", png_bytes(color), "image/png"))],
         **kwargs,
     )
 
@@ -84,9 +84,9 @@ def test_rate_limit_429(real_auth, monkeypatch):
         "app.vision._call_model", return_value={"items": []}
     ):
         headers = {"Authorization": "Bearer tok"}
-        assert post_fridge(headers=headers).status_code == 200
-        assert post_fridge(headers=headers).status_code == 200
-        assert post_fridge(headers=headers).status_code == 429
+        assert post_fridge((10, 200, 10), headers=headers).status_code == 200
+        assert post_fridge((20, 200, 20), headers=headers).status_code == 200
+        assert post_fridge((30, 200, 30), headers=headers).status_code == 429
 
 
 def test_limiter_blocks_after_limit():

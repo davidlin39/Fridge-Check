@@ -1,0 +1,27 @@
+# Local development stack for the Fridge Check FastAPI backend.
+# Connects to your existing Supabase project via backend/.env (never committed).
+# Production remains on Render (see render.yaml and docs/deployment.md).
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      PORT: "8000"
+    volumes:
+      # Bind-mount application source for live hot reloading during development
+      - ./backend/app:/app/app:ro
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --reload
