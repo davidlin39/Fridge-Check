@@ -169,8 +169,12 @@ class ShoppingListRepository @Inject constructor(
     fun syncFromRemote(): Completable {
         val session = tokenStore.currentSession()
         if (session == null || session.isDemoMode) return Completable.complete()
+        val expectedUserId = session.userId
         return restService.fetchShoppingList()
             .flatMapCompletable { rows ->
+                if (tokenStore.currentSession()?.userId != expectedUserId) {
+                    return@flatMapCompletable Completable.complete()
+                }
                 val entities = rows.map { ShoppingListEntity.fromDomain(it.toDomain(), pendingSync = false) }
                 shoppingListDao.clearAll().andThen(shoppingListDao.upsertAll(entities))
             }

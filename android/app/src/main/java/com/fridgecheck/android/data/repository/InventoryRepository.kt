@@ -71,8 +71,12 @@ class InventoryRepository @Inject constructor(
     fun syncFromRemote(): Completable {
         val session = tokenStore.currentSession()
         if (session == null || session.isDemoMode) return Completable.complete()
+        val expectedUserId = session.userId
         return restService.fetchInventory()
             .flatMapCompletable { rows ->
+                if (tokenStore.currentSession()?.userId != expectedUserId) {
+                    return@flatMapCompletable Completable.complete()
+                }
                 val entities = rows.map { InventoryEntity.fromDomain(it.toDomain(), pendingSync = false) }
                 inventoryDao.clearAll().andThen(inventoryDao.upsertAll(entities))
             }

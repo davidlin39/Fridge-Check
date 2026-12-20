@@ -7,6 +7,7 @@ import com.fridgecheck.android.data.repository.SyncRepository
 import com.fridgecheck.android.domain.model.UserSession
 import com.fridgecheck.android.util.SchedulerProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.reactivex.rxjava3.disposables.Disposable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,7 @@ class AuthViewModel @Inject constructor(
         ),
     )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+    private var syncDisposable: Disposable? = null
 
     init {
         authRepository.sessionStream
@@ -150,18 +152,22 @@ class AuthViewModel @Inject constructor(
     }
 
     fun syncNow() {
+        syncDisposable?.dispose()
         _uiState.update { it.copy(isSyncing = true) }
-        syncRepository.syncAll()
+        syncDisposable = syncRepository.syncAll()
             .subscribeOn(schedulers.io())
             .observeOn(schedulers.ui())
             .subscribe(
                 { _uiState.update { it.copy(isSyncing = false) } },
                 { _ -> _uiState.update { it.copy(isSyncing = false) } },
             )
-            .track()
+            .also { it.track() }
     }
 
     fun signOut() {
+        syncDisposable?.dispose()
+        syncDisposable = null
+        _uiState.update { it.copy(isSyncing = false) }
         authRepository.signOut()
             .subscribeOn(schedulers.io())
             .observeOn(schedulers.ui())

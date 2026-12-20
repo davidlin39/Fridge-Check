@@ -94,8 +94,12 @@ class ScanRepository @Inject constructor(
     fun syncFromRemote(): Completable {
         val session = tokenStore.currentSession()
         if (session == null || session.isDemoMode) return Completable.complete()
+        val expectedUserId = session.userId
         return restService.fetchScanHistory()
             .flatMapCompletable { rows ->
+                if (tokenStore.currentSession()?.userId != expectedUserId) {
+                    return@flatMapCompletable Completable.complete()
+                }
                 scanRecordDao.clearAll().andThen(
                     scanRecordDao.upsertAll(rows.map { ScanRecordEntity.fromDomain(it.toDomain()) }),
                 )

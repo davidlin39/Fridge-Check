@@ -186,21 +186,31 @@ class MealRepository @Inject constructor(
     fun syncFromRemote(): Completable {
         val session = tokenStore.currentSession()
         if (session == null || session.isDemoMode) return Completable.complete()
+        val expectedUserId = session.userId
 
         val recipesSync = restService.fetchSavedRecipes()
             .flatMapCompletable { rows ->
+                if (tokenStore.currentSession()?.userId != expectedUserId) {
+                    return@flatMapCompletable Completable.complete()
+                }
                 savedRecipeDao.clearAll().andThen(
                     savedRecipeDao.upsertAll(rows.map { SavedRecipeEntity.fromDomain(it.toDomain()) }),
                 )
             }
         val plansSync = restService.fetchMealPlans()
             .flatMapCompletable { rows ->
+                if (tokenStore.currentSession()?.userId != expectedUserId) {
+                    return@flatMapCompletable Completable.complete()
+                }
                 mealPlanDao.clearAll().andThen(
                     mealPlanDao.upsertAll(rows.map { MealPlanEntity.fromDomain(it.toDomain()) }),
                 )
             }
         val dietarySync = restService.fetchDietaryPreferences()
             .flatMapCompletable { rows ->
+                if (tokenStore.currentSession()?.userId != expectedUserId) {
+                    return@flatMapCompletable Completable.complete()
+                }
                 val prefs = rows.firstOrNull()?.toDomain() ?: DietaryPrefs()
                 dietaryPrefsDao.upsert(DietaryPrefsEntity.fromDomain(prefs))
             }

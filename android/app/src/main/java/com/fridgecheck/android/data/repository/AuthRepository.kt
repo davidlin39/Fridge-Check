@@ -139,8 +139,8 @@ class AuthRepository @Inject constructor(
             Completable.complete()
         }
         remoteLogout
-            .andThen(clearLocalDatabase())
             .doFinally { tokenStore.clearSession() }
+            .andThen(clearLocalDatabase())
     }
 
     private fun clearLocalDatabase(): Completable = Completable.mergeArray(
