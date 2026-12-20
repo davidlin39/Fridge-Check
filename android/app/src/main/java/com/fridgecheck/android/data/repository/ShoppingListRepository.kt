@@ -60,8 +60,23 @@ class ShoppingListRepository @Inject constructor(
         shoppingListDao.getAllOnce().flatMapCompletable { entities ->
             val current = entities.map { it.toDomain() }
             val keep = current.filter { it.source == ShoppingSource.MANUAL || it.checked }
-            val removedIds = current.filter { it.source != ShoppingSource.MANUAL && !it.checked }.map { it.id }
-            val merged = ShoppingListLogic.mergeAllIntoList(keep, drafts).list
+            val oldGenerated = current.filter { it.source != ShoppingSource.MANUAL && !it.checked }
+            val oldIdByKey = oldGenerated.associateBy(
+                { IngredientNormalizer.normalizeName(it.name) },
+                { it.id },
+            )
+            val rawMerged = ShoppingListLogic.mergeAllIntoList(keep, drafts).list
+            val keptIds = keep.map { it.id }.toSet()
+            val merged = rawMerged.map { item ->
+                if (item.id in keptIds) {
+                    item
+                } else {
+                    val reusedId = oldIdByKey[IngredientNormalizer.normalizeName(item.name)]
+                    if (reusedId != null) item.copy(id = reusedId) else item
+                }
+            }
+            val mergedIds = merged.map { it.id }.toSet()
+            val removedIds = oldGenerated.map { it.id }.filter { it !in mergedIds }
 
             val deleteLocal = if (removedIds.isNotEmpty()) {
                 shoppingListDao.deleteByIds(removedIds)
