@@ -84,7 +84,7 @@ object RowMappers {
         userId = userId,
         name = name,
         servings = servings,
-        prepMinutes = prepMinutes,
+        prepMinutes = prepMinutes + cookMinutes,
         ingredients = ingredients,
         instructions = instructions,
     )
