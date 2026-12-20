@@ -70,8 +70,8 @@ class ShoppingListRepository @Inject constructor(
             }
             val deleteRemote = deleteRemoteIds(removedIds)
             deleteLocal
-                .andThen(saveAndSyncItems(merged))
                 .andThen(deleteRemote)
+                .andThen(saveAndSyncItems(merged))
         }
 
     fun toggleChecked(id: String): Completable =
