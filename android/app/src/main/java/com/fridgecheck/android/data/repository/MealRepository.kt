@@ -131,10 +131,12 @@ class MealRepository @Inject constructor(
             val nowIso = Instant.now().toString()
             val batchId = UUID.randomUUID().toString()
 
-            val deductionMap = cookPlan.deductions.associateBy { it.itemId }
+            val deductionMap = cookPlan.deductions
+                .groupBy { it.itemId }
+                .mapValues { (_, list) -> list.sumOf { it.amount } }
             val updatedInventory = inventory.map { item ->
-                val d = deductionMap[item.id]
-                if (d != null) item.copy(quantity = max(0.0, item.quantity - d.amount)) else item
+                val amount = deductionMap[item.id]
+                if (amount != null) item.copy(quantity = max(0.0, item.quantity - amount)) else item
             }
 
             val updatedPlan = plan.copy(
