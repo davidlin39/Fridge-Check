@@ -105,10 +105,10 @@ class ShoppingListRepository @Inject constructor(
             val checked = listItems.filter { it.checked }
             if (checked.isEmpty()) return@flatMap Single.just(0)
 
-            val batchId = UUID.randomUUID().toString()
             val now = Instant.now().toString()
             val updatedInventory = invItems.toMutableList()
-            val rpcByKey = linkedMapOf<String, PurchaseItemRpcDto>()
+            val touchedInventoryIds = mutableSetOf<String>()
+            val rpcByKeyAndLoc = linkedMapOf<Pair<String, String>, PurchaseItemRpcDto>()
 
             for (item in checked) {
                 val loc = item.category.defaultLocation
@@ -119,10 +119,12 @@ class ShoppingListRepository @Inject constructor(
                 if (idx >= 0) {
                     val existing = updatedInventory[idx]
                     updatedInventory[idx] = existing.copy(quantity = existing.quantity + item.quantity)
+                    touchedInventoryIds.add(existing.id)
                 } else {
+                    val newId = UUID.randomUUID().toString()
                     updatedInventory.add(
                         InventoryItem(
-                            id = UUID.randomUUID().toString(),
+                            id = newId,
                             name = item.name,
                             category = item.category,
                             quantity = item.quantity,
@@ -133,9 +135,11 @@ class ShoppingListRepository @Inject constructor(
                             addedAt = now,
                         ),
                     )
+                    touchedInventoryIds.add(newId)
                 }
-                val existingRpc = rpcByKey[key]
-                rpcByKey[key] = if (existingRpc != null) {
+                val rpcKey = key to loc.apiValue
+                val existingRpc = rpcByKeyAndLoc[rpcKey]
+                rpcByKeyAndLoc[rpcKey] = if (existingRpc != null) {
                     existingRpc.copy(quantity = existingRpc.quantity + item.quantity)
                 } else {
                     PurchaseItemRpcDto(
@@ -148,22 +152,43 @@ class ShoppingListRepository @Inject constructor(
                 }
             }
 
+            // Partition into waves so each record_purchases batch has unique lower(name)
+            // while preserving distinct locations for same-name items.
+            val waves = mutableListOf<MutableList<PurchaseItemRpcDto>>()
+            val waveNames = mutableListOf<MutableSet<String>>()
+            for ((keyLoc, dto) in rpcByKeyAndLoc) {
+                val nameKey = keyLoc.first
+                val waveIdx = waveNames.indexOfFirst { nameKey !in it }
+                if (waveIdx >= 0) {
+                    waves[waveIdx].add(dto)
+                    waveNames[waveIdx].add(nameKey)
+                } else {
+                    waves.add(mutableListOf(dto))
+                    waveNames.add(mutableSetOf(nameKey))
+                }
+            }
+
             val checkedIds = checked.map { it.id }
             val session = tokenStore.currentSession()
             val canSync = session != null && !session.isDemoMode
-            val localUpdate = inventoryDao.upsertAll(
-                updatedInventory.map { InventoryEntity.fromDomain(it, pendingSync = canSync) },
-            ).andThen(shoppingListDao.deleteByIds(checkedIds))
+            val touchedEntities = updatedInventory
+                .filter { it.id in touchedInventoryIds }
+                .map { InventoryEntity.fromDomain(it, pendingSync = canSync) }
+            val localUpdate = inventoryDao.upsertAll(touchedEntities)
+                .andThen(shoppingListDao.deleteByIds(checkedIds))
 
             val remoteRpc = if (canSync) {
                 val expectedUserId = session!!.userId
-                restService.recordPurchases(
-                    RecordPurchasesRpcDto(
-                        batchId = batchId,
-                        items = rpcByKey.values.toList(),
-                        listItemIds = checkedIds,
-                    ),
-                ).andThen(
+                val rpcCalls = waves.mapIndexed { index, waveItems ->
+                    restService.recordPurchases(
+                        RecordPurchasesRpcDto(
+                            batchId = UUID.randomUUID().toString(),
+                            items = waveItems,
+                            listItemIds = if (index == waves.lastIndex) checkedIds else emptyList(),
+                        ),
+                    )
+                }
+                Completable.concat(rpcCalls).andThen(
                     // Reconcile server-generated inventory IDs after record_purchases succeeds.
                     restService.fetchInventory().flatMapCompletable { rows ->
                         if (tokenStore.currentSession()?.userId != expectedUserId) {
