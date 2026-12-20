@@ -22,8 +22,8 @@ class SyncRepository @Inject constructor(
 
         return Completable.mergeDelayError(
             listOf(
-                inventoryRepository.syncFromRemote(),
-                shoppingListRepository.syncFromRemote(),
+                inventoryRepository.pushPendingToRemote().andThen(inventoryRepository.syncFromRemote()),
+                shoppingListRepository.pushPendingToRemote().andThen(shoppingListRepository.syncFromRemote()),
                 mealRepository.syncFromRemote(),
                 scanRepository.syncFromRemote(),
             ),

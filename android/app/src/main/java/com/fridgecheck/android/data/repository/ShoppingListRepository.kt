@@ -166,6 +166,18 @@ class ShoppingListRepository @Inject constructor(
             localUpdate.andThen(remoteRpc).toSingleDefault(checked.size)
         }
 
+    fun pushPendingToRemote(): Completable {
+        val session = tokenStore.currentSession()
+        if (session == null || session.isDemoMode) return Completable.complete()
+        return shoppingListDao.getAllOnce().flatMapCompletable { entities ->
+            val pending = entities.filter { it.pendingSync }
+            if (pending.isEmpty()) return@flatMapCompletable Completable.complete()
+            val rows = pending.map { it.toDomain().toRow(session.userId) }
+            restService.upsertShoppingList(rows = rows)
+                .andThen(shoppingListDao.upsertAll(pending.map { it.copy(pendingSync = false) }))
+        }
+    }
+
     fun syncFromRemote(): Completable {
         val session = tokenStore.currentSession()
         if (session == null || session.isDemoMode) return Completable.complete()

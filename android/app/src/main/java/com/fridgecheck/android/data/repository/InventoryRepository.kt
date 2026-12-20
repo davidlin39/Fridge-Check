@@ -86,10 +86,11 @@ class InventoryRepository @Inject constructor(
         val session = tokenStore.currentSession()
         if (session == null || session.isDemoMode) return Completable.complete()
         return inventoryDao.getAllOnce().flatMapCompletable { entities ->
-            if (entities.isEmpty()) return@flatMapCompletable Completable.complete()
-            val rows = entities.map { it.toDomain().toRow(session.userId) }
+            val pending = entities.filter { it.pendingSync }
+            if (pending.isEmpty()) return@flatMapCompletable Completable.complete()
+            val rows = pending.map { it.toDomain().toRow(session.userId) }
             restService.upsertInventory(rows = rows)
-                .andThen(inventoryDao.upsertAll(entities.map { it.copy(pendingSync = false) }))
+                .andThen(inventoryDao.upsertAll(pending.map { it.copy(pendingSync = false) }))
         }
     }
 
