@@ -1,6 +1,7 @@
 package com.fridgecheck.android.domain.model
 
 import androidx.compose.ui.graphics.Color
+import com.google.gson.annotations.SerializedName
 
 enum class Category(
     val apiValue: String,
@@ -9,17 +10,17 @@ enum class Category(
     val badgeBgHex: Long,
     val badgeIconHex: Long,
 ) {
-    PRODUCE("produce", "Produce", StorageLocation.FRIDGE, 0xFFE4F2E4, 0xFF2D6A4F),
-    DAIRY("dairy", "Dairy & Eggs", StorageLocation.FRIDGE, 0xFFFFF3D6, 0xFF92680F),
-    MEAT("meat", "Meat & Fish", StorageLocation.FRIDGE, 0xFFFBE7E0, 0xFFB3402F),
-    BAKERY("bakery", "Bakery", StorageLocation.PANTRY, 0xFFF4E8D8, 0xFF8A5A2B),
-    PANTRY("pantry", "Pantry", StorageLocation.PANTRY, 0xFFEDE9DF, 0xFF6B5E3F),
-    FROZEN("frozen", "Frozen", StorageLocation.FREEZER, 0xFFDFF0F5, 0xFF2E6E8E),
-    BEVERAGES("beverages", "Beverages", StorageLocation.FRIDGE, 0xFFE7E3F4, 0xFF5B4B9E),
-    CONDIMENTS("condiments", "Condiments", StorageLocation.FRIDGE, 0xFFF0EBDA, 0xFF8C7A1F),
-    SNACKS("snacks", "Snacks", StorageLocation.PANTRY, 0xFFFBE9F0, 0xFFA2386B),
-    TAKEOUT("takeout", "Takeout", StorageLocation.FRIDGE, 0xFFFCEBD8, 0xFFB85319),
-    OTHER("other", "Other", StorageLocation.FRIDGE, 0xFFE8E8E4, 0xFF5C6660);
+    @SerializedName("produce") PRODUCE("produce", "Produce", StorageLocation.FRIDGE, 0xFFE4F2E4, 0xFF2D6A4F),
+    @SerializedName("dairy") DAIRY("dairy", "Dairy & Eggs", StorageLocation.FRIDGE, 0xFFFFF3D6, 0xFF92680F),
+    @SerializedName("meat") MEAT("meat", "Meat & Fish", StorageLocation.FRIDGE, 0xFFFBE7E0, 0xFFB3402F),
+    @SerializedName("bakery") BAKERY("bakery", "Bakery", StorageLocation.PANTRY, 0xFFF4E8D8, 0xFF8A5A2B),
+    @SerializedName("pantry") PANTRY("pantry", "Pantry", StorageLocation.PANTRY, 0xFFEDE9DF, 0xFF6B5E3F),
+    @SerializedName("frozen") FROZEN("frozen", "Frozen", StorageLocation.FREEZER, 0xFFDFF0F5, 0xFF2E6E8E),
+    @SerializedName("beverages") BEVERAGES("beverages", "Beverages", StorageLocation.FRIDGE, 0xFFE7E3F4, 0xFF5B4B9E),
+    @SerializedName("condiments") CONDIMENTS("condiments", "Condiments", StorageLocation.FRIDGE, 0xFFF0EBDA, 0xFF8C7A1F),
+    @SerializedName("snacks") SNACKS("snacks", "Snacks", StorageLocation.PANTRY, 0xFFFBE9F0, 0xFFA2386B),
+    @SerializedName("takeout") TAKEOUT("takeout", "Takeout", StorageLocation.FRIDGE, 0xFFFCEBD8, 0xFFB85319),
+    @SerializedName("other") OTHER("other", "Other", StorageLocation.FRIDGE, 0xFFE8E8E4, 0xFF5C6660);
 
     val badgeColor: Color get() = Color(badgeBgHex)
     val iconColor: Color get() = Color(badgeIconHex)
@@ -37,9 +38,9 @@ enum class StockStatus {
 }
 
 enum class StorageLocation(val apiValue: String, val label: String) {
-    FRIDGE("fridge", "Fridge"),
-    FREEZER("freezer", "Freezer"),
-    PANTRY("pantry", "Pantry");
+    @SerializedName("fridge") FRIDGE("fridge", "Fridge"),
+    @SerializedName("freezer") FREEZER("freezer", "Freezer"),
+    @SerializedName("pantry") PANTRY("pantry", "Pantry");
 
     companion object {
         fun fromApi(raw: String?): StorageLocation =
@@ -60,9 +61,9 @@ data class InventoryItem(
 )
 
 enum class ShoppingSource(val apiValue: String) {
-    RESTOCK("restock"),
-    MEAL("meal"),
-    MANUAL("manual");
+    @SerializedName("restock") RESTOCK("restock"),
+    @SerializedName("meal") MEAL("meal"),
+    @SerializedName("manual") MANUAL("manual");
 
     companion object {
         fun fromApi(raw: String?): ShoppingSource =
@@ -107,10 +108,10 @@ data class MealIngredient(
 )
 
 enum class MealSource(val apiValue: String) {
-    CATALOG("catalog"),
-    GENERATED("generated"),
-    IMPORTED("imported"),
-    SAVED("saved"),
+    @SerializedName("catalog") CATALOG("catalog"),
+    @SerializedName("generated") GENERATED("generated"),
+    @SerializedName("imported") IMPORTED("imported"),
+    @SerializedName("saved") SAVED("saved"),
 }
 
 data class Meal(
@@ -126,10 +127,10 @@ data class Meal(
 )
 
 enum class MealSlot(val apiValue: String, val label: String, val defaultTime: String) {
-    BREAKFAST("breakfast", "Breakfast", "08:00"),
-    LUNCH("lunch", "Lunch", "12:30"),
-    DINNER("dinner", "Dinner", "19:00"),
-    SNACK("snack", "Snack", "15:30");
+    @SerializedName("breakfast") BREAKFAST("breakfast", "Breakfast", "08:00"),
+    @SerializedName("lunch") LUNCH("lunch", "Lunch", "12:30"),
+    @SerializedName("dinner") DINNER("dinner", "Dinner", "19:00"),
+    @SerializedName("snack") SNACK("snack", "Snack", "15:30");
 
     companion object {
         fun fromApi(raw: String?): MealSlot =
