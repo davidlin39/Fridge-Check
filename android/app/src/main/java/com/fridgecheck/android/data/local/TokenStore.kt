@@ -28,7 +28,7 @@ class EncryptedTokenStore @Inject constructor(
     @ApplicationContext context: Context,
 ) : TokenStore {
 
-    private val prefs: SharedPreferences = createEncryptedPrefs(context)
+    private val prefs: SharedPreferences? = createEncryptedPrefs(context)
     private val subject: BehaviorSubject<Optional<UserSession>> =
         BehaviorSubject.createDefault(Optional.ofNullable(readSessionFromPrefs()))
 
@@ -37,29 +37,30 @@ class EncryptedTokenStore @Inject constructor(
     override fun currentSession(): UserSession? = subject.value?.orElse(null)
 
     override fun saveSession(session: UserSession) {
-        prefs.edit()
-            .putString(KEY_USER_ID, session.userId)
-            .putString(KEY_EMAIL, session.email)
-            .putString(KEY_ACCESS_TOKEN, session.accessToken)
-            .putString(KEY_REFRESH_TOKEN, session.refreshToken)
-            .putLong(KEY_EXPIRES_AT, session.expiresAtEpochSeconds)
-            .putBoolean(KEY_DEMO_MODE, session.isDemoMode)
-            .apply()
+        prefs?.edit()
+            ?.putString(KEY_USER_ID, session.userId)
+            ?.putString(KEY_EMAIL, session.email)
+            ?.putString(KEY_ACCESS_TOKEN, session.accessToken)
+            ?.putString(KEY_REFRESH_TOKEN, session.refreshToken)
+            ?.putLong(KEY_EXPIRES_AT, session.expiresAtEpochSeconds)
+            ?.putBoolean(KEY_DEMO_MODE, session.isDemoMode)
+            ?.apply()
         subject.onNext(Optional.of(session))
     }
 
     override fun clearSession() {
-        prefs.edit().clear().apply()
+        prefs?.edit()?.clear()?.apply()
         subject.onNext(Optional.empty())
     }
 
     private fun readSessionFromPrefs(): UserSession? {
-        val userId = prefs.getString(KEY_USER_ID, null) ?: return null
-        val email = prefs.getString(KEY_EMAIL, null).orEmpty()
-        val accessToken = prefs.getString(KEY_ACCESS_TOKEN, null).orEmpty()
-        val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null).orEmpty()
-        val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
-        val isDemo = prefs.getBoolean(KEY_DEMO_MODE, false)
+        val store = prefs ?: return null
+        val userId = store.getString(KEY_USER_ID, null) ?: return null
+        val email = store.getString(KEY_EMAIL, null).orEmpty()
+        val accessToken = store.getString(KEY_ACCESS_TOKEN, null).orEmpty()
+        val refreshToken = store.getString(KEY_REFRESH_TOKEN, null).orEmpty()
+        val expiresAt = store.getLong(KEY_EXPIRES_AT, 0L)
+        val isDemo = store.getBoolean(KEY_DEMO_MODE, false)
         if (!isDemo && accessToken.isBlank()) return null
         return UserSession(
             userId = userId,
@@ -80,21 +81,26 @@ class EncryptedTokenStore @Inject constructor(
         private const val KEY_EXPIRES_AT = "expires_at"
         private const val KEY_DEMO_MODE = "demo_mode"
 
-        private fun createEncryptedPrefs(context: Context): SharedPreferences =
-            runCatching {
+        private fun createEncryptedPrefs(context: Context): SharedPreferences? {
+            fun open(): SharedPreferences {
                 val masterKey = MasterKey.Builder(context)
                     .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                     .build()
-                EncryptedSharedPreferences.create(
+                return EncryptedSharedPreferences.create(
                     context,
                     PREFS_FILE,
                     masterKey,
                     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
                 )
-            }.getOrElse {
-                // Fallback only for JVM test/Robolectric environments without AndroidKeyStore
-                context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
             }
+            return runCatching { open() }
+                .recoverCatching {
+                    // Recover from a corrupted keystore entry by recreating encrypted storage once.
+                    context.deleteSharedPreferences(PREFS_FILE)
+                    open()
+                }
+                .getOrNull() // Never fall back to plaintext SharedPreferences on disk.
+        }
     }
 }
