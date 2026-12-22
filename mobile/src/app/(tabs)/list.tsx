@@ -1,7 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 
 import { CategoryIcon } from '@/components/category-icon';
@@ -12,6 +21,11 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { knownItems } from '@/domain/autofill';
 import { CATEGORY_META } from '@/domain/categories';
+import {
+  centsToDollars,
+  formatCentsInput,
+  parseCentsInput,
+} from '@/domain/currencyInput';
 import { restockSuggestions } from '@/domain/inventory';
 import {
   compareShoppingListAcrossStores,
@@ -24,6 +38,7 @@ import {
   recommendStoresForShoppingList,
 } from '@/domain/storeAvailability';
 import { rankStores } from '@/domain/storePreferences';
+import { formatDistanceMiles, normalizeStoreText } from '@/domain/stores';
 import {
   findSubstitutionsForItem,
   type RankedSubstitution,
@@ -31,11 +46,17 @@ import {
 import type {
   AvailabilityStatus,
   Category,
+  Coordinates,
+  DiscoveredStore,
   ShoppingListItem,
   ShoppingSource,
 } from '@/domain/types';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import {
+  findBestNearbyStoreMatch,
+  requestCurrentLocation,
+} from '@/services/stores';
 import { useAppStore } from '@/store/AppContext';
 
 const SOURCE_LABEL: Record<ShoppingSource, string> = {
@@ -60,13 +81,19 @@ export default function ListScreen() {
     acceptSubstitution,
     rejectSubstitution,
     recordAvailabilityObservation,
+    saveStore,
   } = useAppStore();
 
   const [done, setDone] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [tripStoreId, setTripStoreId] = useState<string | null>(null);
+  const [selectedStoreKey, setSelectedStoreKey] = useState<string | null>(null);
   const [customStoreName, setCustomStoreName] = useState('');
-  const [spendInput, setSpendInput] = useState('');
+  const [spendCents, setSpendCents] = useState<number | null>(null);
+  const [nearbySuggestion, setNearbySuggestion] = useState<DiscoveredStore | null>(null);
+  const [acceptedNearbyStore, setAcceptedNearbyStore] = useState<DiscoveredStore | null>(null);
+  const [searchingNearby, setSearchingNearby] = useState(false);
+  const originRef = useRef<Coordinates | null>(null);
+  const locationTriedRef = useRef(false);
   const [altTarget, setAltTarget] = useState<ShoppingListItem | null>(null);
   const [confirmedAllergens, setConfirmedAllergens] = useState<Record<string, boolean>>({});
 
@@ -138,6 +165,39 @@ export default function ListScreen() {
     [state.savedStores, rankedSavedStores],
   );
 
+  const checkoutStoreOptions = useMemo(() => {
+    const options: { key: string; storeId?: string; name: string; displayName: string }[] = [];
+    const savedNameCounts = new Map<string, number>();
+    for (const { store } of rankedSavedStores) {
+      const norm = normalizeStoreText(store.name);
+      if (norm) savedNameCounts.set(norm, (savedNameCounts.get(norm) ?? 0) + 1);
+    }
+    const seenNames = new Set<string>();
+    for (const { store } of rankedSavedStores) {
+      const norm = normalizeStoreText(store.name);
+      if (!norm) continue;
+      seenNames.add(norm);
+      const hasSameNameBranch = (savedNameCounts.get(norm) ?? 0) > 1;
+      const qualifier = store.label?.trim() || store.address?.split(',')[0]?.trim();
+      const displayName =
+        hasSameNameBranch && qualifier ? `${store.name} (${qualifier})` : store.name;
+      options.push({ key: `saved:${store.id}`, storeId: store.id, name: store.name, displayName });
+    }
+    const trips = [...(state.shoppingTrips ?? [])].sort((a, b) =>
+      b.shoppedAt.localeCompare(a.shoppedAt),
+    );
+    let recentCount = 0;
+    for (const trip of trips) {
+      if (recentCount >= 6) break;
+      const norm = normalizeStoreText(trip.storeName);
+      if (!norm || seenNames.has(norm)) continue;
+      seenNames.add(norm);
+      options.push({ key: `recent:${norm}`, name: trip.storeName, displayName: trip.storeName });
+      recentCount += 1;
+    }
+    return options;
+  }, [rankedSavedStores, state.shoppingTrips]);
+
   const basketComparison = useMemo(
     () =>
       compareShoppingListAcrossStores(state.shoppingList, state.priceHistory ?? [], {
@@ -185,23 +245,100 @@ export default function ListScreen() {
     );
   }, [altTarget, selectedStore, state.availabilityObservations, state.purchases]);
 
+  const trimmedCustomStore = customStoreName.trim();
+  const normalizedCustomStore = normalizeStoreText(trimmedCustomStore);
+  const shouldSearchNearby =
+    checkoutOpen &&
+    normalizedCustomStore.length >= 2 &&
+    !(
+      acceptedNearbyStore &&
+      normalizeStoreText(acceptedNearbyStore.name) === normalizedCustomStore
+    ) &&
+    !checkoutStoreOptions.some(
+      (o) => normalizeStoreText(o.name) === normalizedCustomStore,
+    );
+
+  useEffect(() => {
+    if (!shouldSearchNearby) return;
+
+    const controller = new AbortController();
+
+    const timer = setTimeout(() => {
+      setSearchingNearby(true);
+      void (async () => {
+        let origin = originRef.current;
+        if (!origin && !locationTriedRef.current) {
+          locationTriedRef.current = true;
+          const loc = await requestCurrentLocation();
+          if (loc.status === 'ok') {
+            origin = loc.coords;
+            originRef.current = loc.coords;
+          }
+        }
+        if (!origin) {
+          const withCoords = (state.savedStores ?? []).find(
+            (s) => s.latitude !== undefined && s.longitude !== undefined,
+          );
+          if (withCoords?.latitude !== undefined && withCoords.longitude !== undefined) {
+            origin = { latitude: withCoords.latitude, longitude: withCoords.longitude };
+          }
+        }
+        if (controller.signal.aborted) return;
+
+        const match = await findBestNearbyStoreMatch({
+          query: trimmedCustomStore,
+          origin,
+          radiusMiles: state.storePrefs?.maxDistanceMiles ?? 25,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setNearbySuggestion(match);
+        setSearchingNearby(false);
+      })();
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    shouldSearchNearby,
+    trimmedCustomStore,
+    state.savedStores,
+    state.storePrefs?.maxDistanceMiles,
+  ]);
+
   const openCheckout = () => {
-    setTripStoreId(selectedStore?.id ?? null);
+    setSelectedStoreKey(selectedStore ? `saved:${selectedStore.id}` : null);
     setCustomStoreName('');
-    setSpendInput('');
+    setSpendCents(null);
+    setNearbySuggestion(null);
+    setAcceptedNearbyStore(null);
+    setSearchingNearby(false);
     setCheckoutOpen(true);
   };
 
   const confirmCheckout = () => {
-    const picked = (state.savedStores ?? []).find((s) => s.id === tripStoreId);
-    const storeName = picked?.name ?? customStoreName.trim();
-    const parsedSpend = Number.parseFloat(spendInput.replace(/[^0-9.]/g, ''));
-    const totalSpend =
-      Number.isFinite(parsedSpend) && parsedSpend >= 0 ? parsedSpend : undefined;
+    const picked = checkoutStoreOptions.find((o) => o.key === selectedStoreKey);
+    const storeName = picked?.name ?? acceptedNearbyStore?.name ?? customStoreName.trim();
+    const totalSpend = centsToDollars(spendCents);
+
+    let storeId = picked?.storeId;
+    if (!picked && acceptedNearbyStore) {
+      storeId = saveStore({
+        name: acceptedNearbyStore.name,
+        address: acceptedNearbyStore.address,
+        latitude: acceptedNearbyStore.latitude,
+        longitude: acceptedNearbyStore.longitude,
+        provider: acceptedNearbyStore.provider,
+        providerId: acceptedNearbyStore.providerId,
+        selected: true,
+      });
+    }
 
     clearPurchased(
       storeName
-        ? { storeId: picked?.id, storeName, totalSpend }
+        ? { storeId, storeName, totalSpend }
         : undefined,
     );
     setCheckoutOpen(false);
@@ -289,8 +426,8 @@ export default function ListScreen() {
 
       {done && (
         <Card style={styles.doneCard}>
-          <Ionicons name="checkmark-circle" size={18} color={Brand.green700} />
-          <Text style={[styles.doneText, { color: theme.text }]}>
+          <Ionicons name="checkmark-circle" size={18} color={Brand.green900} />
+          <Text style={styles.doneText}>
             Moved into your fridge — nice shopping.
           </Text>
         </Card>
@@ -483,64 +620,195 @@ export default function ListScreen() {
               {' '}(optional).
             </Text>
 
-            {rankedSavedStores.length > 0 && (
-              <View style={styles.modalChips}>
-                {rankedSavedStores.map(({ store }) => {
-                  const active = tripStoreId === store.id;
-                  return (
-                    <Pressable
-                      key={store.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => {
-                        setTripStoreId(active ? null : store.id);
-                        if (!active) setCustomStoreName('');
-                      }}
-                      style={[
-                        styles.modalChip,
-                        {
-                          backgroundColor: active ? Brand.green900 : theme.background,
-                          borderColor: active ? Brand.green900 : theme.border,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.modalChipText,
-                          { color: active ? '#FFFFFF' : theme.text },
-                        ]}>
-                        {store.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+            <ScrollView
+              style={styles.modalBodyScroll}
+              contentContainerStyle={styles.modalBodyContent}
+              keyboardShouldPersistTaps="handled">
+            <View
+              style={[
+                styles.storePickerBox,
+                { borderColor: theme.border, backgroundColor: theme.background },
+              ]}>
+              <View style={styles.storePickerHeader}>
+                <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
+                  Store
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setCheckoutOpen(false);
+                    router.push('/nearby-stores');
+                  }}
+                  style={styles.addStoreLink}
+                  hitSlop={6}>
+                  <Ionicons name="add-circle-outline" size={15} color={theme.tint} />
+                  <Text style={[styles.addStoreLinkText, { color: theme.tint }]}>Add store</Text>
+                </Pressable>
               </View>
-            )}
 
-            <TextInput
-              value={customStoreName}
-              onChangeText={(v) => {
-                setCustomStoreName(v);
-                if (v.trim()) setTripStoreId(null);
-              }}
-              placeholder="Or type another store name (optional)"
-              placeholderTextColor={theme.textSecondary}
-              style={[
-                styles.modalInput,
-                { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-              ]}
-            />
+              {checkoutStoreOptions.length > 0 ? (
+                <View style={styles.modalChips}>
+                  {checkoutStoreOptions.map((option) => {
+                    const active = selectedStoreKey === option.key;
+                    return (
+                      <Pressable
+                        key={option.key}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => {
+                          setSelectedStoreKey(active ? null : option.key);
+                          if (!active) {
+                            setCustomStoreName('');
+                            setAcceptedNearbyStore(null);
+                            setNearbySuggestion(null);
+                          }
+                        }}
+                        style={[
+                          styles.modalChip,
+                          {
+                            backgroundColor: active ? Brand.green900 : theme.backgroundElement,
+                            borderColor: active ? Brand.green900 : theme.border,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.modalChipText,
+                            { color: active ? '#FFFFFF' : theme.text },
+                          ]}>
+                          {option.displayName}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Text style={[styles.storePickerEmpty, { color: theme.textSecondary }]}>
+                  No saved stores yet — tap Add store or type a store name below.
+                </Text>
+              )}
+            </View>
 
-            <TextInput
-              value={spendInput}
-              onChangeText={setSpendInput}
-              keyboardType="decimal-pad"
-              placeholder="Total spending, e.g. 48.50 (optional)"
-              placeholderTextColor={theme.textSecondary}
-              style={[
-                styles.modalInput,
-                { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-              ]}
-            />
+            <View style={styles.fieldGroup}>
+              <TextInput
+                value={customStoreName}
+                onChangeText={(v) => {
+                  setCustomStoreName(v);
+                  setNearbySuggestion(null);
+                  setSearchingNearby(false);
+                  if (v.trim()) setSelectedStoreKey(null);
+                  if (
+                    acceptedNearbyStore &&
+                    normalizeStoreText(acceptedNearbyStore.name) !== normalizeStoreText(v)
+                  ) {
+                    setAcceptedNearbyStore(null);
+                  }
+                }}
+                placeholder={
+                  checkoutStoreOptions.length > 0
+                    ? 'Or type another store name (optional)'
+                    : 'Type a store name (optional)'
+                }
+                placeholderTextColor={theme.textSecondary}
+                style={[
+                  styles.modalInput,
+                  { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
+                ]}
+              />
+
+              {acceptedNearbyStore ? (
+                <View style={styles.matchedStorePill}>
+                  <Ionicons name="location" size={14} color={Brand.green900} />
+                  <Text style={styles.matchedStoreText} numberOfLines={1}>
+                    {acceptedNearbyStore.name}
+                    {acceptedNearbyStore.address ? ` · ${acceptedNearbyStore.address}` : ''}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear matched store"
+                    onPress={() => {
+                      setAcceptedNearbyStore(null);
+                      setCustomStoreName('');
+                    }}
+                    hitSlop={6}>
+                    <Ionicons name="close-circle" size={16} color={Brand.green700} />
+                  </Pressable>
+                </View>
+              ) : shouldSearchNearby && searchingNearby ? (
+                <View style={styles.autofillStatusRow}>
+                  <ActivityIndicator size="small" color={Brand.green700} />
+                  <Text style={[styles.autofillStatusText, { color: theme.textSecondary }]}>
+                    Checking nearby stores…
+                  </Text>
+                </View>
+              ) : shouldSearchNearby && nearbySuggestion ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use nearby store ${nearbySuggestion.name}`}
+                  onPress={() => {
+                    setCustomStoreName(nearbySuggestion.name);
+                    setAcceptedNearbyStore(nearbySuggestion);
+                    setNearbySuggestion(null);
+                    setSelectedStoreKey(null);
+                  }}
+                  style={[
+                    styles.autofillCard,
+                    { backgroundColor: theme.background, borderColor: Brand.green500 },
+                  ]}>
+                  <Ionicons name="storefront-outline" size={16} color={Brand.green700} />
+                  <View style={{ flex: 1, gap: 1 }}>
+                    <Text style={[styles.autofillName, { color: theme.text }]} numberOfLines={1}>
+                      {nearbySuggestion.name}
+                    </Text>
+                    {(nearbySuggestion.address || nearbySuggestion.distanceMiles !== null) && (
+                      <Text
+                        style={[styles.autofillMeta, { color: theme.textSecondary }]}
+                        numberOfLines={1}>
+                        {[
+                          nearbySuggestion.distanceMiles !== null
+                            ? formatDistanceMiles(nearbySuggestion.distanceMiles)
+                            : '',
+                          nearbySuggestion.address ?? '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={styles.autofillUsePill}>
+                    <Text style={styles.autofillUseText}>Use</Text>
+                  </View>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
+                Total spending (optional)
+              </Text>
+              <View
+                style={[
+                  styles.spendInputWrap,
+                  { borderColor: theme.border, backgroundColor: theme.background },
+                ]}>
+                <Text
+                  style={[
+                    styles.spendPrefix,
+                    { color: spendCents !== null ? theme.text : theme.textSecondary },
+                  ]}>
+                  $
+                </Text>
+                <TextInput
+                  value={formatCentsInput(spendCents)}
+                  onChangeText={(text) => setSpendCents(parseCentsInput(text))}
+                  keyboardType="number-pad"
+                  placeholder="0.00"
+                  placeholderTextColor={theme.textSecondary}
+                  accessibilityLabel="Total spending"
+                  style={[styles.spendInput, { color: theme.text }]}
+                />
+              </View>
+            </View>
+            </ScrollView>
 
             <View style={styles.modalActions}>
               <Button
@@ -960,11 +1228,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
     backgroundColor: Brand.green100,
+    borderColor: Brand.green300,
     paddingVertical: Spacing.two + 2,
   },
   doneText: {
     fontSize: 14,
     fontWeight: '600',
+    color: Brand.green900,
     flex: 1,
   },
   empty: {
@@ -1064,6 +1334,13 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: Spacing.four,
     gap: Spacing.three,
+    maxHeight: '85%',
+  },
+  modalBodyScroll: {
+    flexShrink: 1,
+  },
+  modalBodyContent: {
+    gap: Spacing.three,
   },
   modalTitle: {
     fontSize: 18,
@@ -1094,6 +1371,109 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 10,
     fontSize: 14.5,
+  },
+  storePickerBox: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.sm,
+    padding: Spacing.two + 4,
+    gap: Spacing.two,
+  },
+  storePickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  addStoreLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  addStoreLinkText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: Brand.green700,
+  },
+  storePickerEmpty: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  autofillStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 2,
+  },
+  autofillStatusText: {
+    fontSize: 12,
+  },
+  autofillCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  autofillName: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  autofillMeta: {
+    fontSize: 11.5,
+  },
+  autofillUsePill: {
+    backgroundColor: Brand.green100,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+  },
+  autofillUseText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Brand.green900,
+  },
+  matchedStorePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Brand.green100,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  matchedStoreText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Brand.green900,
+  },
+  spendInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing.three,
+  },
+  spendPrefix: {
+    fontSize: 15,
+    fontWeight: '700',
+    marginRight: 4,
+  },
+  spendInput: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 15,
+    fontVariant: ['tabular-nums'],
   },
   modalActions: {
     flexDirection: 'row',

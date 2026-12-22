@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  findBestNearbyStoreMatch,
   requestCurrentLocation,
   requestWebCurrentLocation,
   searchNearbyGroceryStores,
   type LocationAdapter,
+  type NearbyAutofillAdapter,
   type StoreSearchAdapter,
   type WebGeolocationLike,
 } from '@/services/stores';
@@ -267,5 +269,87 @@ describe('searchNearbyGroceryStores', () => {
       expect(res.stores[1].name).toBe('Wegmans');
       expect(res.stores[0].distanceMiles!).toBeLessThan(res.stores[1].distanceMiles!);
     }
+  });
+});
+
+describe('findBestNearbyStoreMatch', () => {
+  it('returns the closest matching store via native MapKit when available', async () => {
+    const adapter: NearbyAutofillAdapter = {
+      isOnline: () => true,
+      isNativeSearchAvailable: () => true,
+      searchNative: async () => [
+        {
+          name: 'Wegmans',
+          address: '500 S Meadow St',
+          latitude: ORIGIN.latitude + 0.02,
+          longitude: ORIGIN.longitude,
+          providerId: 'mk:weg-near',
+        },
+        {
+          name: 'Wegmans',
+          address: '900 Far Ave',
+          latitude: ORIGIN.latitude + 0.15,
+          longitude: ORIGIN.longitude,
+          providerId: 'mk:weg-far',
+        },
+      ],
+    };
+
+    const match = await findBestNearbyStoreMatch(
+      { query: 'weg', origin: ORIGIN, radiusMiles: 25 },
+      adapter,
+    );
+    expect(match?.name).toBe('Wegmans');
+    expect(match?.address).toBe('500 S Meadow St');
+    expect(match?.provider).toBe('apple-mapkit');
+  });
+
+  it('falls back to free nearby lookup when native MapKit is unavailable', async () => {
+    const adapter: NearbyAutofillAdapter = {
+      isOnline: () => true,
+      isNativeSearchAvailable: () => false,
+      searchNative: async () => [],
+      fetchFallback: async () => [
+        {
+          id: 'osm-1',
+          name: "Trader Joe's",
+          address: '744 S Meadow St, Ithaca, NY',
+          latitude: ORIGIN.latitude + 0.01,
+          longitude: ORIGIN.longitude,
+          provider: 'manual',
+        },
+      ],
+    };
+
+    const match = await findBestNearbyStoreMatch(
+      { query: 'trader', origin: ORIGIN, radiusMiles: 10 },
+      adapter,
+    );
+    expect(match?.name).toBe("Trader Joe's");
+    expect(match?.provider).toBe('manual');
+    expect(match?.distanceMiles).not.toBeNull();
+  });
+
+  it('returns null when offline, missing origin, or query is too short', async () => {
+    const adapter: NearbyAutofillAdapter = {
+      isOnline: () => false,
+      isNativeSearchAvailable: () => true,
+      searchNative: vi.fn(),
+    };
+    expect(
+      await findBestNearbyStoreMatch({ query: 'wegmans', origin: ORIGIN }, adapter),
+    ).toBeNull();
+    expect(
+      await findBestNearbyStoreMatch(
+        { query: 'wegmans', origin: null },
+        { ...adapter, isOnline: () => true, isNativeSearchAvailable: () => false },
+      ),
+    ).toBeNull();
+    expect(
+      await findBestNearbyStoreMatch(
+        { query: 'w', origin: ORIGIN },
+        { ...adapter, isOnline: () => true },
+      ),
+    ).toBeNull();
   });
 });

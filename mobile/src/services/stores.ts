@@ -19,6 +19,7 @@ import { Linking, Platform } from 'react-native';
 import {
   buildDirectionsUrl,
   buildMapsSearchUrl,
+  findBestMatchingStore,
   milesToMeters,
   processDiscoveredStores,
 } from '@/domain/stores';
@@ -386,5 +387,117 @@ export async function openMapsStoreSearch(query: string, origin: Coordinates | n
       }
     }
     return false;
+  }
+}
+
+interface PhotonFeature {
+  geometry?: { coordinates?: [number, number] };
+  properties?: {
+    osm_id?: number;
+    name?: string;
+    housenumber?: string;
+    street?: string;
+    city?: string;
+    state?: string;
+    postcode?: string;
+  };
+}
+
+function formatPhotonAddress(p?: PhotonFeature['properties']): string | undefined {
+  if (!p) return undefined;
+  const line1 = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+  const line2 = [p.city, p.state].filter(Boolean).join(', ').trim();
+  const full = [line1, line2].filter(Boolean).join(', ').trim();
+  return full || undefined;
+}
+
+export interface NearbyAutofillAdapter extends StoreSearchAdapter {
+  fetchFallback?: (
+    query: string,
+    origin: Coordinates | null,
+    signal?: AbortSignal,
+  ) => Promise<Omit<DiscoveredStore, 'distanceMiles'>[]>;
+}
+
+async function fetchPhotonNearbyStores(
+  query: string,
+  origin: Coordinates,
+  signal?: AbortSignal,
+): Promise<Omit<DiscoveredStore, 'distanceMiles'>[]> {
+  const params = new URLSearchParams({
+    q: query,
+    limit: '8',
+    // Round to ~1 km neighborhood precision so exact GPS coordinates are not sent to a third-party service.
+    lat: origin.latitude.toFixed(2),
+    lon: origin.longitude.toFixed(2),
+  });
+  const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
+    signal,
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { features?: PhotonFeature[] };
+  const features = Array.isArray(data?.features) ? data.features : [];
+  const results: Omit<DiscoveredStore, 'distanceMiles'>[] = [];
+
+  for (let i = 0; i < features.length; i++) {
+    const f = features[i];
+    const name = f.properties?.name?.trim();
+    if (!name) continue;
+    const coords = f.geometry?.coordinates;
+    const longitude = Array.isArray(coords) && Number.isFinite(coords[0]) ? coords[0] : undefined;
+    const latitude = Array.isArray(coords) && Number.isFinite(coords[1]) ? coords[1] : undefined;
+    results.push({
+      id: f.properties?.osm_id ? `osm-${f.properties.osm_id}` : `osm-${i}-${name}`,
+      name,
+      address: formatPhotonAddress(f.properties),
+      latitude,
+      longitude,
+      provider: 'manual',
+    });
+  }
+  return results;
+}
+
+/**
+ * Checks nearby stores for a typed store name and returns the single best match
+ * for autofill. Uses Apple MapKit on iOS dev/prod builds and falls back to the
+ * free OpenStreetMap Photon API on Web/Android/Expo Go.
+ */
+export async function findBestNearbyStoreMatch(
+  params: {
+    query: string;
+    origin: Coordinates | null;
+    radiusMiles?: StoreDistanceMiles;
+    signal?: AbortSignal;
+  },
+  adapter: NearbyAutofillAdapter = defaultSearchAdapter,
+): Promise<DiscoveredStore | null> {
+  const trimmed = params.query.trim();
+  if (trimmed.length < 2 || !params.origin || !adapter.isOnline()) return null;
+
+  const radiusMiles: StoreDistanceMiles = params.radiusMiles ?? 25;
+
+  if (adapter.isNativeSearchAvailable()) {
+    const outcome = await searchNearbyGroceryStores(
+      { origin: params.origin, radiusMiles, query: trimmed },
+      adapter,
+    );
+    if (outcome.status === 'ok') {
+      return findBestMatchingStore(trimmed, outcome.stores);
+    }
+    return null;
+  }
+
+  try {
+    const fetcher = adapter.fetchFallback ?? fetchPhotonNearbyStores;
+    const raw = await fetcher(trimmed, params.origin, params.signal);
+    if (params.signal?.aborted || raw.length === 0) return null;
+    const processed = processDiscoveredStores(raw, {
+      origin: params.origin,
+      maxMiles: radiusMiles,
+    });
+    return findBestMatchingStore(trimmed, processed);
+  } catch {
+    return null;
   }
 }

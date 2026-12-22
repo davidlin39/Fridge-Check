@@ -110,6 +110,7 @@ import {
   learnAbbreviationMapping,
 } from '@/domain/receiptParser';
 import {
+  isSameStore,
   mergeOfflineSavedStores,
   normalizeSavedStoresSelection,
   selectSavedStore,
@@ -925,7 +926,7 @@ export interface AppStore {
   cookMealNow: (meal: Meal, servings: number, overrides?: Deduction[]) => void;
   setDietaryPrefs: (prefs: DietaryPrefs) => void;
   setPredictionPrefs: (prefs: PredictionPrefs) => void;
-  saveStore: (draft: SaveStoreDraft) => void;
+  saveStore: (draft: SaveStoreDraft) => string | undefined;
   selectStore: (id: string) => void;
   toggleFavoriteStore: (id: string) => void;
   setStoreLabel: (id: string, label: string) => void;
@@ -1130,8 +1131,66 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(syncUserId, synced, remoteIds, 'consumptions', state.consumptions, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
-  useCollectionSync(syncUserId, synced, remoteIds, 'stores', state.savedStores, setSyncError);
-  useCollectionSync(syncUserId, synced, remoteIds, 'trips', state.shoppingTrips, setSyncError);
+
+  // Sync savedStores before shoppingTrips via a serialized queue so
+  // shopping_trips.store_id FK never races a newly saved store and
+  // concurrent uploads never replay stale trip snapshots.
+  const activeSyncUserIdRef = useRef<string | null>(syncUserId);
+  const lastPushedStoresRef = useRef<AppState['savedStores'] | null>(null);
+  const lastPushedTripsRef = useRef<AppState['shoppingTrips'] | null>(null);
+  const storeTripSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    activeSyncUserIdRef.current = syncUserId;
+    lastPushedStoresRef.current = null;
+    lastPushedTripsRef.current = null;
+  }, [syncUserId]);
+  useEffect(() => {
+    if (!syncUserId || !synced.current) return;
+    if (
+      state.savedStores === lastPushedStoresRef.current &&
+      state.shoppingTrips === lastPushedTripsRef.current
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      storeTripSyncQueueRef.current = storeTripSyncQueueRef.current.then(async () => {
+        if (activeSyncUserIdRef.current !== syncUserId || !synced.current) return;
+        const latestStores = stateRef.current.savedStores;
+        const latestTrips = stateRef.current.shoppingTrips;
+        if (latestStores !== lastPushedStoresRef.current) {
+          const storesOk = await pushCollection(
+            syncUserId,
+            'stores',
+            latestStores,
+            remoteIds.current,
+          );
+          if (activeSyncUserIdRef.current !== syncUserId || !synced.current) return;
+          if (!storesOk) {
+            setSyncError(true);
+            return;
+          }
+          lastPushedStoresRef.current = latestStores;
+        }
+        if (latestTrips !== lastPushedTripsRef.current) {
+          const tripsOk = await pushCollection(
+            syncUserId,
+            'trips',
+            latestTrips,
+            remoteIds.current,
+          );
+          if (activeSyncUserIdRef.current !== syncUserId || !synced.current) return;
+          if (!tripsOk) {
+            setSyncError(true);
+            return;
+          }
+          lastPushedTripsRef.current = latestTrips;
+        }
+        setSyncError(false);
+      });
+    }, SYNC_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [state.savedStores, state.shoppingTrips, syncUserId]);
+
   useCollectionSync(
     syncUserId,
     synced,
@@ -1505,7 +1564,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await markMigrationDone();
         setMigrationOffer(false);
       },
-      saveStore: (draft) => dispatch({ type: 'stores/save', draft }),
+      saveStore: (draft) => {
+        const name = draft.name.trim();
+        if (!name) return undefined;
+        const existing = (stateRef.current.savedStores ?? []).find((s) =>
+          isSameStore(s, {
+            name,
+            address: draft.address?.trim() || undefined,
+            latitude: draft.latitude,
+            longitude: draft.longitude,
+            providerId: draft.providerId?.trim() || undefined,
+          }),
+        );
+        const id = existing?.id ?? draft.id ?? genId();
+        dispatch({ type: 'stores/save', draft: { ...draft, id } });
+        return id;
+      },
       selectStore: (id) => dispatch({ type: 'stores/select', id }),
       toggleFavoriteStore: (id) => dispatch({ type: 'stores/favorite', id }),
       setStoreLabel: (id, label) => dispatch({ type: 'stores/label', id, label }),

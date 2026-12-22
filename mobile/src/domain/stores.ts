@@ -194,6 +194,7 @@ export function processDiscoveredStores(
 }
 
 export interface SaveStoreDraft {
+  id?: string;
   name: string;
   label?: string;
   address?: string;
@@ -249,7 +250,7 @@ export function upsertSavedStore(
   }
 
   const created: SavedStore = {
-    id: genId(),
+    id: draft.id ?? genId(),
     name,
     label: draft.label?.trim() || undefined,
     address: candidate.address,
@@ -391,4 +392,61 @@ export function buildMapsSearchUrl(
   return origin
     ? `https://maps.apple.com/?q=${q}&sll=${origin.latitude},${origin.longitude}`
     : `https://maps.apple.com/?q=${q}`;
+}
+
+/**
+ * Picks the single best-matching store for a typed query using name relevance
+ * (exact > prefix > word-prefix > substring > token overlap) with a distance
+ * bonus so closer locations win ties. Returns null if no candidate matches.
+ */
+export function findBestMatchingStore<
+  T extends Pick<DiscoveredStore, 'name' | 'address' | 'distanceMiles'>,
+>(query: string, candidates: readonly T[]): T | null {
+  const q = normalizeStoreText(query);
+  if (q.length < 2 || candidates.length === 0) return null;
+
+  const qTokens = q.split(' ').filter(Boolean);
+  let best: T | null = null;
+  let bestScore = 0;
+
+  for (const store of candidates) {
+    const name = normalizeStoreText(store.name);
+    if (!name) continue;
+    const addr = normalizeStoreText(store.address);
+    const nameTokens = name.split(' ').filter(Boolean);
+
+    let textScore = 0;
+    if (name === q) {
+      textScore = 100;
+    } else if (name.startsWith(q)) {
+      textScore = 75;
+    } else if (nameTokens.some((t) => t.startsWith(q))) {
+      textScore = 60;
+    } else if (name.includes(q)) {
+      textScore = 45;
+    } else if (qTokens.length > 0) {
+      const hay = `${name} ${addr}`;
+      const matched = qTokens.filter(
+        (qt) => nameTokens.some((nt) => nt.startsWith(qt)) || hay.includes(qt),
+      ).length;
+      if (matched > 0) {
+        textScore = Math.round((matched / qTokens.length) * 35);
+      }
+    }
+
+    if (textScore === 0) continue;
+
+    const distanceBonus =
+      store.distanceMiles !== null && Number.isFinite(store.distanceMiles)
+        ? Math.max(0, 20 - store.distanceMiles)
+        : 0;
+    const totalScore = textScore + distanceBonus;
+
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
+      best = store;
+    }
+  }
+
+  return best;
 }
