@@ -641,8 +641,8 @@ export default function ListScreen() {
                   }}
                   style={styles.addStoreLink}
                   hitSlop={6}>
-                  <Ionicons name="add-circle-outline" size={15} color={Brand.green700} />
-                  <Text style={styles.addStoreLinkText}>Add store</Text>
+                  <Ionicons name="add-circle-outline" size={15} color={theme.tint} />
+                  <Text style={[styles.addStoreLinkText, { color: theme.tint }]}>Add store</Text>
                 </Pressable>
               </View>
 
