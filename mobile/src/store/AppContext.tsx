@@ -1135,9 +1135,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Sync savedStores before shoppingTrips via a serialized queue so
   // shopping_trips.store_id FK never races a newly saved store and
   // concurrent uploads never replay stale trip snapshots.
+  const activeSyncUserIdRef = useRef<string | null>(syncUserId);
   const lastPushedStoresRef = useRef<AppState['savedStores'] | null>(null);
   const lastPushedTripsRef = useRef<AppState['shoppingTrips'] | null>(null);
   const storeTripSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    activeSyncUserIdRef.current = syncUserId;
+    lastPushedStoresRef.current = null;
+    lastPushedTripsRef.current = null;
+  }, [syncUserId]);
   useEffect(() => {
     if (!syncUserId || !synced.current) return;
     if (
@@ -1148,6 +1154,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     const timer = setTimeout(() => {
       storeTripSyncQueueRef.current = storeTripSyncQueueRef.current.then(async () => {
+        if (activeSyncUserIdRef.current !== syncUserId || !synced.current) return;
         const latestStores = stateRef.current.savedStores;
         const latestTrips = stateRef.current.shoppingTrips;
         if (latestStores !== lastPushedStoresRef.current) {
@@ -1157,6 +1164,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             latestStores,
             remoteIds.current,
           );
+          if (activeSyncUserIdRef.current !== syncUserId || !synced.current) return;
           if (!storesOk) {
             setSyncError(true);
             return;
@@ -1170,6 +1178,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             latestTrips,
             remoteIds.current,
           );
+          if (activeSyncUserIdRef.current !== syncUserId || !synced.current) return;
           if (!tripsOk) {
             setSyncError(true);
             return;
