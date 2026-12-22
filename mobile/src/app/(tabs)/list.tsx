@@ -323,8 +323,9 @@ export default function ListScreen() {
     const storeName = picked?.name ?? acceptedNearbyStore?.name ?? customStoreName.trim();
     const totalSpend = centsToDollars(spendCents);
 
+    let storeId = picked?.storeId;
     if (!picked && acceptedNearbyStore) {
-      saveStore({
+      storeId = saveStore({
         name: acceptedNearbyStore.name,
         address: acceptedNearbyStore.address,
         latitude: acceptedNearbyStore.latitude,
@@ -337,7 +338,7 @@ export default function ListScreen() {
 
     clearPurchased(
       storeName
-        ? { storeId: picked?.storeId, storeName, totalSpend }
+        ? { storeId, storeName, totalSpend }
         : undefined,
     );
     setCheckoutOpen(false);

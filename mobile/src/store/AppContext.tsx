@@ -110,6 +110,7 @@ import {
   learnAbbreviationMapping,
 } from '@/domain/receiptParser';
 import {
+  isSameStore,
   mergeOfflineSavedStores,
   normalizeSavedStoresSelection,
   selectSavedStore,
@@ -925,7 +926,7 @@ export interface AppStore {
   cookMealNow: (meal: Meal, servings: number, overrides?: Deduction[]) => void;
   setDietaryPrefs: (prefs: DietaryPrefs) => void;
   setPredictionPrefs: (prefs: PredictionPrefs) => void;
-  saveStore: (draft: SaveStoreDraft) => void;
+  saveStore: (draft: SaveStoreDraft) => string | undefined;
   selectStore: (id: string) => void;
   toggleFavoriteStore: (id: string) => void;
   setStoreLabel: (id: string, label: string) => void;
@@ -1505,7 +1506,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await markMigrationDone();
         setMigrationOffer(false);
       },
-      saveStore: (draft) => dispatch({ type: 'stores/save', draft }),
+      saveStore: (draft) => {
+        const name = draft.name.trim();
+        if (!name) return undefined;
+        const existing = (stateRef.current.savedStores ?? []).find((s) =>
+          isSameStore(s, {
+            name,
+            address: draft.address?.trim() || undefined,
+            latitude: draft.latitude,
+            longitude: draft.longitude,
+            providerId: draft.providerId?.trim() || undefined,
+          }),
+        );
+        const id = existing?.id ?? draft.id ?? genId();
+        dispatch({ type: 'stores/save', draft: { ...draft, id } });
+        return id;
+      },
       selectStore: (id) => dispatch({ type: 'stores/select', id }),
       toggleFavoriteStore: (id) => dispatch({ type: 'stores/favorite', id }),
       setStoreLabel: (id, label) => dispatch({ type: 'stores/label', id, label }),

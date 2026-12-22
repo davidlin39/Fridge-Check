@@ -194,6 +194,7 @@ export function processDiscoveredStores(
 }
 
 export interface SaveStoreDraft {
+  id?: string;
   name: string;
   label?: string;
   address?: string;
@@ -249,7 +250,7 @@ export function upsertSavedStore(
   }
 
   const created: SavedStore = {
-    id: genId(),
+    id: draft.id ?? genId(),
     name,
     label: draft.label?.trim() || undefined,
     address: candidate.address,
