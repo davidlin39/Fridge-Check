@@ -166,13 +166,22 @@ export default function ListScreen() {
   );
 
   const checkoutStoreOptions = useMemo(() => {
-    const options: { key: string; storeId?: string; name: string }[] = [];
-    const seen = new Set<string>();
+    const options: { key: string; storeId?: string; name: string; displayName: string }[] = [];
+    const savedNameCounts = new Map<string, number>();
     for (const { store } of rankedSavedStores) {
       const norm = normalizeStoreText(store.name);
-      if (!norm || seen.has(norm)) continue;
-      seen.add(norm);
-      options.push({ key: `saved:${store.id}`, storeId: store.id, name: store.name });
+      if (norm) savedNameCounts.set(norm, (savedNameCounts.get(norm) ?? 0) + 1);
+    }
+    const seenNames = new Set<string>();
+    for (const { store } of rankedSavedStores) {
+      const norm = normalizeStoreText(store.name);
+      if (!norm) continue;
+      seenNames.add(norm);
+      const hasSameNameBranch = (savedNameCounts.get(norm) ?? 0) > 1;
+      const qualifier = store.label?.trim() || store.address?.split(',')[0]?.trim();
+      const displayName =
+        hasSameNameBranch && qualifier ? `${store.name} (${qualifier})` : store.name;
+      options.push({ key: `saved:${store.id}`, storeId: store.id, name: store.name, displayName });
     }
     const trips = [...(state.shoppingTrips ?? [])].sort((a, b) =>
       b.shoppedAt.localeCompare(a.shoppedAt),
@@ -181,9 +190,9 @@ export default function ListScreen() {
     for (const trip of trips) {
       if (recentCount >= 6) break;
       const norm = normalizeStoreText(trip.storeName);
-      if (!norm || seen.has(norm)) continue;
-      seen.add(norm);
-      options.push({ key: `recent:${norm}`, name: trip.storeName });
+      if (!norm || seenNames.has(norm)) continue;
+      seenNames.add(norm);
+      options.push({ key: `recent:${norm}`, name: trip.storeName, displayName: trip.storeName });
       recentCount += 1;
     }
     return options;
@@ -661,7 +670,7 @@ export default function ListScreen() {
                             styles.modalChipText,
                             { color: active ? '#FFFFFF' : theme.text },
                           ]}>
-                          {option.name}
+                          {option.displayName}
                         </Text>
                       </Pressable>
                     );
