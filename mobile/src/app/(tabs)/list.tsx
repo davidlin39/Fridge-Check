@@ -619,6 +619,10 @@ export default function ListScreen() {
               {' '}(optional).
             </Text>
 
+            <ScrollView
+              style={styles.modalBodyScroll}
+              contentContainerStyle={styles.modalBodyContent}
+              keyboardShouldPersistTaps="handled">
             <View
               style={[
                 styles.storePickerBox,
@@ -803,6 +807,7 @@ export default function ListScreen() {
                 />
               </View>
             </View>
+            </ScrollView>
 
             <View style={styles.modalActions}>
               <Button
@@ -1327,6 +1332,13 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     padding: Spacing.four,
+    gap: Spacing.three,
+    maxHeight: '85%',
+  },
+  modalBodyScroll: {
+    flexShrink: 1,
+  },
+  modalBodyContent: {
     gap: Spacing.three,
   },
   modalTitle: {
