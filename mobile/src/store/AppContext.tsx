@@ -1131,8 +1131,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(syncUserId, synced, remoteIds, 'consumptions', state.consumptions, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
-  useCollectionSync(syncUserId, synced, remoteIds, 'stores', state.savedStores, setSyncError);
-  useCollectionSync(syncUserId, synced, remoteIds, 'trips', state.shoppingTrips, setSyncError);
+
+  // Sync savedStores before shoppingTrips so shopping_trips.store_id FK never races a newly saved store.
+  const lastPushedStoresRef = useRef<AppState['savedStores'] | null>(null);
+  const lastPushedTripsRef = useRef<AppState['shoppingTrips'] | null>(null);
+  useEffect(() => {
+    if (!syncUserId || !synced.current) return;
+    const storesDirty = state.savedStores !== lastPushedStoresRef.current;
+    const tripsDirty = state.shoppingTrips !== lastPushedTripsRef.current;
+    if (!storesDirty && !tripsDirty) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        if (storesDirty) {
+          const storesOk = await pushCollection(
+            syncUserId,
+            'stores',
+            state.savedStores,
+            remoteIds.current,
+          );
+          if (cancelled) return;
+          if (!storesOk) {
+            setSyncError(true);
+            return;
+          }
+          lastPushedStoresRef.current = state.savedStores;
+        }
+        if (tripsDirty) {
+          const tripsOk = await pushCollection(
+            syncUserId,
+            'trips',
+            state.shoppingTrips,
+            remoteIds.current,
+          );
+          if (cancelled) return;
+          if (!tripsOk) {
+            setSyncError(true);
+            return;
+          }
+          lastPushedTripsRef.current = state.shoppingTrips;
+        }
+        setSyncError(false);
+      })();
+    }, SYNC_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [state.savedStores, state.shoppingTrips, syncUserId]);
+
   useCollectionSync(
     syncUserId,
     synced,
