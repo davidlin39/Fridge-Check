@@ -1132,52 +1132,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useCollectionSync(syncUserId, synced, remoteIds, 'events', state.inventoryEvents, setSyncError);
   useCollectionSync(syncUserId, synced, remoteIds, 'snapshots', state.predictionSnapshots, setSyncError);
 
-  // Sync savedStores before shoppingTrips so shopping_trips.store_id FK never races a newly saved store.
+  // Sync savedStores before shoppingTrips via a serialized queue so
+  // shopping_trips.store_id FK never races a newly saved store and
+  // concurrent uploads never replay stale trip snapshots.
   const lastPushedStoresRef = useRef<AppState['savedStores'] | null>(null);
   const lastPushedTripsRef = useRef<AppState['shoppingTrips'] | null>(null);
+  const storeTripSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     if (!syncUserId || !synced.current) return;
-    const storesDirty = state.savedStores !== lastPushedStoresRef.current;
-    const tripsDirty = state.shoppingTrips !== lastPushedTripsRef.current;
-    if (!storesDirty && !tripsDirty) return;
-    let cancelled = false;
+    if (
+      state.savedStores === lastPushedStoresRef.current &&
+      state.shoppingTrips === lastPushedTripsRef.current
+    ) {
+      return;
+    }
     const timer = setTimeout(() => {
-      void (async () => {
-        if (storesDirty) {
+      storeTripSyncQueueRef.current = storeTripSyncQueueRef.current.then(async () => {
+        const latestStores = stateRef.current.savedStores;
+        const latestTrips = stateRef.current.shoppingTrips;
+        if (latestStores !== lastPushedStoresRef.current) {
           const storesOk = await pushCollection(
             syncUserId,
             'stores',
-            state.savedStores,
+            latestStores,
             remoteIds.current,
           );
-          if (cancelled) return;
           if (!storesOk) {
             setSyncError(true);
             return;
           }
-          lastPushedStoresRef.current = state.savedStores;
+          lastPushedStoresRef.current = latestStores;
         }
-        if (tripsDirty) {
+        if (latestTrips !== lastPushedTripsRef.current) {
           const tripsOk = await pushCollection(
             syncUserId,
             'trips',
-            state.shoppingTrips,
+            latestTrips,
             remoteIds.current,
           );
-          if (cancelled) return;
           if (!tripsOk) {
             setSyncError(true);
             return;
           }
-          lastPushedTripsRef.current = state.shoppingTrips;
+          lastPushedTripsRef.current = latestTrips;
         }
         setSyncError(false);
-      })();
+      });
     }, SYNC_DEBOUNCE_MS);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    return () => clearTimeout(timer);
   }, [state.savedStores, state.shoppingTrips, syncUserId]);
 
   useCollectionSync(
