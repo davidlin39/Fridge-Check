@@ -5,6 +5,7 @@ import {
   buildMapsSearchUrl,
   dedupeStores,
   DISTANCE_OPTIONS_MILES,
+  findBestMatchingStore,
   formatDistanceMiles,
   haversineMiles,
   isSameStore,
@@ -432,5 +433,24 @@ describe('non-Latin names, multi-device selection, offline merge, and demo reset
     const seed = emptyState();
     const afterReset = preserveSavedStoresOnReset(current, seed);
     expect(afterReset.savedStores).toEqual(saved);
+  });
+});
+
+describe('findBestMatchingStore', () => {
+  const candidates = [
+    { name: 'Wegmans', address: '500 S Meadow St', distanceMiles: 2.4 },
+    { name: 'Wegmans', address: '1200 Far Rd', distanceMiles: 14.0 },
+    { name: "Trader Joe's", address: '744 S Meadow St', distanceMiles: 1.1 },
+    { name: 'GreenStar Co-op', address: '770 Cascadilla St', distanceMiles: 0.8 },
+  ];
+
+  it('picks the closest exact or prefix match', () => {
+    expect(findBestMatchingStore('weg', candidates)?.address).toBe('500 S Meadow St');
+    expect(findBestMatchingStore('trader', candidates)?.name).toBe("Trader Joe's");
+  });
+
+  it('returns null for short or non-matching queries', () => {
+    expect(findBestMatchingStore('w', candidates)).toBeNull();
+    expect(findBestMatchingStore('costco', candidates)).toBeNull();
   });
 });
