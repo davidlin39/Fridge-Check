@@ -330,7 +330,7 @@ describe('findBestNearbyStoreMatch', () => {
     expect(match?.distanceMiles).not.toBeNull();
   });
 
-  it('returns null when offline or query is too short', async () => {
+  it('returns null when offline, missing origin, or query is too short', async () => {
     const adapter: NearbyAutofillAdapter = {
       isOnline: () => false,
       isNativeSearchAvailable: () => true,
@@ -338,6 +338,12 @@ describe('findBestNearbyStoreMatch', () => {
     };
     expect(
       await findBestNearbyStoreMatch({ query: 'wegmans', origin: ORIGIN }, adapter),
+    ).toBeNull();
+    expect(
+      await findBestNearbyStoreMatch(
+        { query: 'wegmans', origin: null },
+        { ...adapter, isOnline: () => true, isNativeSearchAvailable: () => false },
+      ),
     ).toBeNull();
     expect(
       await findBestNearbyStoreMatch(

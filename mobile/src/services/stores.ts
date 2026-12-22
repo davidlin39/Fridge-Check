@@ -421,14 +421,16 @@ export interface NearbyAutofillAdapter extends StoreSearchAdapter {
 
 async function fetchPhotonNearbyStores(
   query: string,
-  origin: Coordinates | null,
+  origin: Coordinates,
   signal?: AbortSignal,
 ): Promise<Omit<DiscoveredStore, 'distanceMiles'>[]> {
-  const params = new URLSearchParams({ q: query, limit: '8' });
-  if (origin) {
-    params.set('lat', origin.latitude.toFixed(5));
-    params.set('lon', origin.longitude.toFixed(5));
-  }
+  const params = new URLSearchParams({
+    q: query,
+    limit: '8',
+    // Round to ~1 km neighborhood precision so exact GPS coordinates are not sent to a third-party service.
+    lat: origin.latitude.toFixed(2),
+    lon: origin.longitude.toFixed(2),
+  });
   const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
     signal,
   });
@@ -471,11 +473,11 @@ export async function findBestNearbyStoreMatch(
   adapter: NearbyAutofillAdapter = defaultSearchAdapter,
 ): Promise<DiscoveredStore | null> {
   const trimmed = params.query.trim();
-  if (trimmed.length < 2 || !adapter.isOnline()) return null;
+  if (trimmed.length < 2 || !params.origin || !adapter.isOnline()) return null;
 
   const radiusMiles: StoreDistanceMiles = params.radiusMiles ?? 25;
 
-  if (adapter.isNativeSearchAvailable() && params.origin) {
+  if (adapter.isNativeSearchAvailable()) {
     const outcome = await searchNearbyGroceryStores(
       { origin: params.origin, radiusMiles, query: trimmed },
       adapter,
@@ -492,7 +494,7 @@ export async function findBestNearbyStoreMatch(
     if (params.signal?.aborted || raw.length === 0) return null;
     const processed = processDiscoveredStores(raw, {
       origin: params.origin,
-      maxMiles: params.origin ? radiusMiles : undefined,
+      maxMiles: radiusMiles,
     });
     return findBestMatchingStore(trimmed, processed);
   } catch {
