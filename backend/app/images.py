@@ -50,7 +50,7 @@ async def prepare_images(files: list[UploadFile]) -> list[PreparedImage]:
 
     prepared: list[PreparedImage] = []
     for f in files:
-        data = await f.read()
+        data = await f.read(settings.max_image_bytes + 1)
         if not data:
             raise HTTPException(status_code=400, detail="Empty image upload.")
         if len(data) > settings.max_image_bytes:

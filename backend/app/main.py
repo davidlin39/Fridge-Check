@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from typing import Any, Callable, TypeVar
 
@@ -43,6 +44,8 @@ from app.usage import usage
 from app.vision import detect_fridge_items, extract_recipe, generate_recipe
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 settings.validate()  # fail fast — a misconfigured deploy must not boot
@@ -104,10 +107,12 @@ async def _run_deduped_ai(
     if existing is not None:
         return await existing
 
-    # Check kill switch, rate limit, and transactional quotas BEFORE model call.
-    await _guard_ai_request(user_id)
+    async def _execute() -> T:
+        # Check kill switch, rate limit, and transactional quotas BEFORE model call.
+        await _guard_ai_request(user_id)
+        return await asyncio.to_thread(fn)
 
-    task: asyncio.Task[T] = asyncio.create_task(asyncio.to_thread(fn))
+    task: asyncio.Task[T] = asyncio.create_task(_execute())
     _inflight[key] = task
     try:
         result = await task
@@ -132,6 +137,7 @@ async def cap_request_body(request: Request, call_next):
 @app.exception_handler(Exception)
 async def safe_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """Unhandled errors never leak stack traces or internals to clients."""
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(
         status_code=500,
         content={"detail": "Something went wrong — please try again."},
